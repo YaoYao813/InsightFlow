@@ -68,3 +68,31 @@ async def test_invalid_page_size(
     response = await api_client.get("/api/v1/metrics", params={"size": 0}, headers=auth_headers)
     assert response.status_code == 400
     assert response.json()["code"] == 1001
+
+
+async def test_operations_cannot_see_finance_only_metric(
+    api_client: httpx.AsyncClient,
+    seeded_session: AsyncSession,
+    auth_headers_factory,  # noqa: ANN001
+) -> None:
+    headers = await auth_headers_factory("olivia")
+    response = await api_client.get("/api/v1/metrics", params={"size": 100}, headers=headers)
+    names = {item["name"] for item in response.json()["data"]["items"]}
+    assert "refund_rate" not in names
+    assert "gmv" in names
+
+    detail = await api_client.get("/api/v1/metrics/refund_rate", headers=headers)
+    assert detail.status_code == 403
+    assert detail.json()["code"] == 1003
+
+
+async def test_viewer_only_sees_allowed_metrics(
+    api_client: httpx.AsyncClient,
+    seeded_session: AsyncSession,
+    auth_headers_factory,  # noqa: ANN001
+) -> None:
+    headers = await auth_headers_factory("vera")
+    response = await api_client.get("/api/v1/metrics", params={"size": 100}, headers=headers)
+    assert response.status_code == 200
+    names = {item["name"] for item in response.json()["data"]["items"]}
+    assert names == {"gmv", "order_count"}

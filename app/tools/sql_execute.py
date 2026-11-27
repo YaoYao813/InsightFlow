@@ -12,10 +12,16 @@ from typing import Any
 
 from pydantic import Field
 
-from app.core.errors import QueryTimeoutError, SqlExecutionError, SqlGuardError
+from app.core.errors import (
+    QueryTimeoutError,
+    SqlExecutionError,
+    SqlGuardError,
+    ToolError,
+)
 from app.core.schemas import BaseSchema
 from app.data.audit import QueryAuditEntry, QueryAuditRepository, preview_rows
 from app.sql.executor import ColumnMeta, ReadOnlyExecutor
+from app.sql.policies import SecurityPolicyProvider
 from app.tools.registry import ToolContext, ToolSpec
 
 
@@ -32,11 +38,13 @@ class SqlExecuteResult(BaseSchema):
     latency_ms: int
     tables: list[str]
     limit_applied: int | None = None
+    rls_applied: bool = False
+    masked: bool = False
     audit_id: uuid.UUID | None = None
 
 
 class SqlExecuteTool:
-    """Internal, admin-only tool that executes governed read-only SQL."""
+    """Internal tool that executes governed read-only SQL and audits it."""
 
     # Internal agent tool. It is not exposed as an HTTP endpoint; the
     # admin-only /query/execute API remains separate and unimplemented.
@@ -50,16 +58,40 @@ class SqlExecuteTool:
         self,
         executor: ReadOnlyExecutor,
         audit_repository: QueryAuditRepository | None = None,
+        policy_provider: SecurityPolicyProvider | None = None,
     ) -> None:
         self.executor = executor
         self.audit_repository = audit_repository
+        self.policy_provider = policy_provider
 
     async def run(self, args: BaseSchema, context: ToolContext) -> SqlExecuteResult:
         if not isinstance(args, SqlExecuteArgs):
             raise TypeError("sql_execute expects SqlExecuteArgs")
         started = time.perf_counter()
+        rls_rules = []
+        mask_rules = []
+        if self.policy_provider is not None:
+            try:
+                rls_rules = await self.policy_provider.rls_rules(
+                    context.roles, context.data_source_id
+                )
+                mask_rules = await self.policy_provider.mask_rules(context.roles)
+            except Exception as exc:  # noqa: BLE001 - fail closed on policy load
+                await self._audit(
+                    context,
+                    args.sql,
+                    status="error",
+                    reason="security policy load failed",
+                    latency_ms=_elapsed_ms(started),
+                )
+                raise ToolError("failed to load security policies") from exc
         try:
-            result = await asyncio.to_thread(self.executor.execute, args.sql)
+            result = await asyncio.to_thread(
+                self.executor.execute,
+                args.sql,
+                rls_rules=rls_rules,
+                mask_rules=mask_rules,
+            )
         except SqlGuardError as exc:
             await self._audit(
                 context,
@@ -108,6 +140,8 @@ class SqlExecuteTool:
             latency_ms=result.latency_ms,
             tables=result.tables,
             limit_applied=result.limit_applied,
+            rls_applied=result.rls_applied,
+            masked=result.masked,
             audit_id=audit_id,
         )
 
@@ -149,6 +183,7 @@ def build_default_registry(
     executor: ReadOnlyExecutor,
     audit_repository: QueryAuditRepository | None = None,
     catalog=None,  # noqa: ANN001 - SemanticCatalog
+    policy_provider: SecurityPolicyProvider | None = None,
 ):
     """Registry used by the agent; all DB access flows through these tools."""
     from app.semantic.catalog import get_catalog
@@ -158,7 +193,7 @@ def build_default_registry(
 
     semantic_catalog = catalog or get_catalog()
     registry = ToolRegistry()
-    registry.register(SqlExecuteTool(executor, audit_repository))
+    registry.register(SqlExecuteTool(executor, audit_repository, policy_provider=policy_provider))
     registry.register(SqlValidateTool(executor.policy))
     registry.register(MetricLookupTool(semantic_catalog))
     registry.register(SchemaLookupTool(semantic_catalog))

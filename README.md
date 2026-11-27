@@ -4,12 +4,12 @@
 
 > InsightFlow 只读分析。它不写 FlashMall OLTP、不建活动、不调库存、不进入秒杀主链路。
 
-文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Phase 2 baseline](docs/BASELINE.md)
+文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Phase 2 baseline](docs/BASELINE.md) · [Security model](docs/SECURITY.md)
 
 ## 当前阶段
 
-Phase 0 + Phase 1 + Phase 2（单 Agent NL2SQL、DeepSeek 适配、JWT 认证、SSE 问数、评测 adapter）。
-未实现：RAG/向量检索、多 Agent、长期记忆、前端、完整 RBAC/RLS/列脱敏（Phase 3+）。
+Phase 0–3 核心：语义层、SQL 治理、单 Agent NL2SQL、JWT 认证、RBAC、RLS、列脱敏、查询审计与评测。
+未实现：RAG/向量检索、多 Agent、长期记忆、前端、限流/数据源级授权。
 
 ## 快速开始
 
@@ -28,6 +28,8 @@ python -m app.db.init
 
 # 语义层同步 + DuckDB 快照
 python -m app.semantic.loader --validate --sync
+# 再跑一次 seed：此时 catalogue 已存在，会安装 operations 的列脱敏策略
+python -m app.db.init --seed-only
 python -m app.data.build_warehouse
 
 # 运行 API
@@ -66,8 +68,9 @@ pytest tests/unit tests/integration tests/security -q
 pytest tests/evals -q
 ```
 
-> Phase 2 的 `/chat` 需要登录；`viewer` 只有 `metric:read`，调用 `/chat` 返回 403。
-> 完整 RBAC、RLS、列脱敏仍在 Phase 3。
+> `/chat` 需要登录；`viewer` 只有 `metric:read`，调用 `/chat` 返回 403。
+> 演示 RLS：`operations` 只能看到渠道 1–3；`operations` 的邮箱/手机列会被部分脱敏。
+> 管理员角色绕过演示 RLS/脱敏；详见 [docs/SECURITY.md](docs/SECURITY.md)。
 
 ## 本地基础设施
 

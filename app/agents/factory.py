@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.agents.single import SingleAgentRunner, ToolTraceRecorder
 from app.core.config import Settings
 from app.data.audit import QueryAuditRepository
+from app.db.repositories.policies import SecurityPolicyRepository
 from app.db.session import get_sessionmaker
 from app.llm.factory import build_llm_client
 from app.llm.models import LlmClient
@@ -30,7 +31,10 @@ def build_agent_runner(
     )
     session_factory = get_sessionmaker(settings)
     audit_repository = QueryAuditRepository(session_factory)
-    tools = build_default_registry(executor, audit_repository, catalog)
+    security_policies = SecurityPolicyRepository(session_factory)
+    tools = build_default_registry(
+        executor, audit_repository, catalog, policy_provider=security_policies
+    )
     return SingleAgentRunner(
         llm=llm or build_llm_client(settings),
         catalog=catalog,

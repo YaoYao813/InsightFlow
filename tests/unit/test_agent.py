@@ -40,6 +40,15 @@ def _user() -> UserContext:
     )
 
 
+def _admin() -> UserContext:
+    return UserContext(
+        id=uuid.uuid4(),
+        username="admin",
+        roles=["admin"],
+        scopes=["admin:*"],
+    )
+
+
 def _runner(
     llm,  # noqa: ANN001
     executor: ReadOnlyExecutor,
@@ -134,6 +143,57 @@ async def test_agent_clarifies_out_of_range_time(
     assert outcome.status == "clarify"
     assert outcome.clarification is not None
     assert "2025" in outcome.clarification.question
+
+
+async def test_agent_prefers_explicit_month_over_time_clarification(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    stock_sql = (
+        "WITH latest AS ("
+        "SELECT product_id, MAX(snapshot_time) AS last_time "
+        "FROM fact_inventory_snapshot "
+        "WHERE snapshot_time >= TIMESTAMP '2025-12-01 00:00:00' "
+        "AND snapshot_time < TIMESTAMP '2026-01-01 00:00:00' "
+        "GROUP BY product_id"
+        ") SELECT p.category_name, SUM(s.available_stock) AS available_stock "
+        "FROM fact_inventory_snapshot s "
+        "JOIN latest l ON s.product_id = l.product_id "
+        "AND s.snapshot_time = l.last_time "
+        "JOIN dim_product p ON s.product_id = p.product_id "
+        "GROUP BY p.category_name ORDER BY available_stock DESC"
+    )
+    llm = FakeLlmClient(
+        [
+            {
+                "intent": "metric_query",
+                "metrics": ["available_stock"],
+                "time_range": None,
+                "dimensions": ["category"],
+                "needs_clarification": True,
+                "clarification_question": "「2025 年 12 月底」是指哪一天？请确认统计日期。",
+            },
+            {"sql": stock_sql, "explanation": "month-end stock"},
+        ]
+    )
+    runner = _runner(llm, executor, catalog, app_settings)
+    events: list[AgentEvent] = []
+
+    async def emit(event: AgentEvent) -> None:
+        events.append(event)
+
+    outcome = await runner.run(
+        "2025 年 12 月底各品类的可售库存是多少？",
+        _admin(),
+        request_id="req_month_end",
+        emit=emit,
+    )
+    assert outcome.status == "success"
+    assert outcome.clarification is None
+    assert outcome.row_count == 6
+    assert outcome.llm_calls == 2
+    assert "clarify" not in [event.event for event in events]
 
 
 async def test_agent_repairs_guard_rejected_sql(

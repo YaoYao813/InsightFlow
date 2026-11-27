@@ -107,3 +107,4 @@ def require_scope(scope: str):
 CurrentUser = Annotated[UserContext, Depends(get_current_user)]
 MetricUser = Annotated[UserContext, Depends(require_scope("metric:read"))]
 ChatUser = Annotated[UserContext, Depends(require_scope("chat:ask"))]
+AuditUser = Annotated[UserContext, Depends(require_scope("audit:read"))]

@@ -137,6 +137,20 @@ async def api_client(api_client_factory):  # noqa: ANN001, ANN201
 
 
 @pytest.fixture
+def auth_headers_factory(api_client, demo_password: str):  # noqa: ANN001, ANN201
+    async def factory(username: str) -> dict[str, str]:
+        response = await api_client.post(
+            "/api/v1/auth/login",
+            json={"username": username, "password": demo_password},
+        )
+        assert response.status_code == 200, response.text
+        token = response.json()["data"]["access_token"]
+        return {"Authorization": f"Bearer {token}"}
+
+    return factory
+
+
+@pytest.fixture
 async def auth_headers(api_client, seeded_session: AsyncSession) -> dict[str, str]:
     response = await api_client.post(
         "/api/v1/auth/login",

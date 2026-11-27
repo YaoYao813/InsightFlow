@@ -176,7 +176,14 @@ def _check_columns(
             cte_outputs.update(
                 select.alias_or_name.lower() for select in inner.selects if select.alias_or_name
             )
-    allowed_unqualified = select_aliases | cte_outputs
+    subquery_outputs: set[str] = set()
+    for subquery in expression.find_all(exp.Subquery):
+        inner = subquery.this
+        if isinstance(inner, exp.Select):
+            subquery_outputs.update(
+                select.alias_or_name.lower() for select in inner.selects if select.alias_or_name
+            )
+    allowed_unqualified = select_aliases | cte_outputs | subquery_outputs
     union: set[str] = set()
     for table in tables:
         union.update(allowed_columns.get(table, set()))

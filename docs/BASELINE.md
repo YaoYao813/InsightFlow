@@ -34,3 +34,20 @@ Case status: 25 passed, 2 clarified (ambiguity), 3 blocked (security); no failur
 - P95 ~3.8s is above the eventual M6 target (2.5s); latency optimization is
   Phase 2 follow-up work.
 - Reports are written to `app/evals/reports/` (gitignored).
+
+## Phase 3 permission regression
+
+After adding RBAC, RLS, column masking and the audit API, the admin baseline still
+passes 30/30 (execution/valid/blocked/clarify all 1.0). Measured latency in that
+run was higher: avg 5441 ms, P95 6453 ms. A single-question profile showed
+LLM calls took 4178 ms of 4379 ms total while `sql_execute` took 98 ms, so the
+increase is provider latency rather than RLS/masking overhead.
+
+Live permission checks:
+
+- `operations` query `2025 年各渠道的 GMV` returned only channels 1–3
+  (RLS applied; CTE/subquery variants covered by tests).
+- `operations` masked `dim_user.email_masked` to `u****.com`; admin saw the
+  original (already masked) value.
+- RLS policies and column masks were seeded into PostgreSQL; the audit table
+  recorded the effective, permission-scoped SQL.

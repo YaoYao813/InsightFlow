@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import duckdb
+import sqlglot
 from pydantic import BaseModel, Field
 
 from app.core.errors import QueryTimeoutError, SqlExecutionError
 from app.data.olap import connect_read_only
 from app.sql.guard import GuardPolicy, validate_sql
+from app.sql.masking import MaskRule, apply_masking
+from app.sql.rls import RlsRule, apply_rls
 
 
 class ColumnMeta(BaseModel):
@@ -29,6 +33,8 @@ class QueryResult(BaseModel):
     sql: str = ""
     tables: list[str] = Field(default_factory=list)
     limit_applied: int | None = None
+    rls_applied: bool = False
+    masked: bool = False
 
 
 class ReadOnlyExecutor:
@@ -47,16 +53,29 @@ class ReadOnlyExecutor:
         self.max_rows = max_rows or policy.max_rows
         self.timeout_ms = timeout_ms
 
-    def execute(self, sql: str) -> QueryResult:
-        """Validate then execute; never write to the analytics database."""
+    def execute(
+        self,
+        sql: str,
+        *,
+        rls_rules: Sequence[RlsRule] = (),
+        mask_rules: Sequence[MaskRule] = (),
+    ) -> QueryResult:
+        """Validate, apply RLS/masking, then execute read-only SQL."""
         guarded = validate_sql(sql, self.policy)
+        expression = sqlglot.parse_one(guarded.sql, read=self.policy.dialect)
+        if mask_rules:
+            expression = apply_masking(expression, mask_rules, dialect=self.policy.dialect)
+        if rls_rules:
+            expression = apply_rls(expression, rls_rules, dialect=self.policy.dialect)
+        effective_sql = expression.sql(dialect=self.policy.dialect)
+
         start = time.perf_counter()
         connection = connect_read_only(self.db_path)
         timer = threading.Timer(self.timeout_ms / 1000, connection.interrupt)
         timer.daemon = True
         timer.start()
         try:
-            cursor = connection.execute(guarded.sql)
+            cursor = connection.execute(effective_sql)
             description = cursor.description or []
             columns = [
                 ColumnMeta(name=str(item[0]), type=str(item[1]) if len(item) > 1 else "UNKNOWN")
@@ -74,9 +93,11 @@ class ReadOnlyExecutor:
                 row_count=len(rows),
                 truncated=truncated,
                 latency_ms=latency_ms,
-                sql=guarded.sql,
+                sql=effective_sql,
                 tables=list(guarded.tables),
                 limit_applied=guarded.limit_applied,
+                rls_applied=bool(rls_rules),
+                masked=bool(mask_rules),
             )
         except duckdb.InterruptException as exc:
             raise QueryTimeoutError(f"query exceeded timeout of {self.timeout_ms} ms") from exc

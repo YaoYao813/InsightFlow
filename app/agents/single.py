@@ -50,6 +50,18 @@ logger = get_logger(__name__)
 EventEmitter = Callable[[AgentEvent], Awaitable[None]]
 _RELATIVE_TIME_TOKENS = ("本月", "上月", "这个月", "最近", "本周", "上周", "今年", "去年")
 _AMBIGUOUS_METRIC_TOKENS = ("表现最好", "哪个最好", "表现如何", "怎么样")
+_TIME_CLARIFICATION_WORDS = (
+    "时间",
+    "日期",
+    "哪一天",
+    "哪天",
+    "月底",
+    "月初",
+    "范围",
+    "本月",
+    "上月",
+    "最近",
+)
 _INTENT_LABELS = {
     "metric_query": "指标查询",
     "trend": "趋势分析",
@@ -336,15 +348,23 @@ class _AgentRun:
             )
             options = options or ["2025 全年", "2025 年 11 月", "其他（请说明）"]
 
-        time_range = intent.time_range
+        derived = _derive_time_range(self.question)
+        time_range = derived or intent.time_range
+        # Explicit "2025 年 12 月" already fixes the period; do not let the model
+        # ask "which day?" for "月底" — the deterministic month range wins.
+        if (
+            needs_clarification
+            and derived is not None
+            and any(word in (clarification_question or "") for word in _TIME_CLARIFICATION_WORDS)
+        ):
+            needs_clarification = False
+            clarification_question = None
+            options = []
+
         if time_range is None and not needs_clarification:
-            derived = _derive_time_range(self.question)
-            if derived is not None:
-                time_range = derived
-            else:
-                needs_clarification = True
-                clarification_question = "请指定时间范围。数据覆盖 2025-01-01 至 2025-12-31。"
-                options = options or ["2025 全年", "2025 年 12 月", "其他（请说明）"]
+            needs_clarification = True
+            clarification_question = "请指定时间范围。数据覆盖 2025-01-01 至 2025-12-31。"
+            options = options or ["2025 全年", "2025 年 12 月", "其他（请说明）"]
 
         if (
             time_range is not None

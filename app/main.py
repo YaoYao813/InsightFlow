@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agents.factory import build_agent_runner
-from app.api.routes import auth, chat, health, metrics
+from app.api.routes import audit, auth, chat, health, metrics
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.logging import (
@@ -164,6 +164,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(metrics.router)
+    app.include_router(audit.router)
     app.include_router(chat.router)
     return app
 

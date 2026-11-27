@@ -5,11 +5,11 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import MetricUser, SessionDep, current_request_id
-from app.core.errors import NotFoundError
+from app.core.errors import NotFoundError, PermissionDeniedError
 from app.core.schemas import ApiResponse, BaseSchema, PagedData, ok
 from app.db.models import MetricDefinition, MetricDimension
 
@@ -63,16 +63,22 @@ async def _dimensions_by_metric(
     return grouped
 
 
+def _can_access(user_roles: list[str], definition: MetricDefinition) -> bool:
+    if "admin" in user_roles:
+        return True
+    return bool(set(user_roles).intersection(definition.access_roles or []))
+
+
 @router.get("/metrics", response_model=ApiResponse[PagedData[MetricSummary]])
 async def list_metrics(
     session: SessionDep,
-    _user: MetricUser,
+    user: MetricUser,
     q: str | None = Query(default=None, max_length=100),
     status: str | None = Query(default=None, max_length=16),
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=100),
 ) -> ApiResponse[PagedData[MetricSummary]]:
-    """List metric definitions, optionally filtered by name/description/status."""
+    """List metrics visible to the caller's roles."""
     filters = []
     if q:
         pattern = f"%{q}%"
@@ -86,20 +92,18 @@ async def list_metrics(
     if status:
         filters.append(MetricDefinition.status == status)
 
-    total = (
-        await session.execute(select(func.count(MetricDefinition.id)).where(*filters))
-    ).scalar_one()
-    definitions = list(
+    all_definitions = list(
         (
             await session.execute(
-                select(MetricDefinition)
-                .where(*filters)
-                .order_by(MetricDefinition.name)
-                .offset((page - 1) * size)
-                .limit(size)
+                select(MetricDefinition).where(*filters).order_by(MetricDefinition.name)
             )
         ).scalars()
     )
+    accessible = [
+        definition for definition in all_definitions if _can_access(user.roles, definition)
+    ]
+    total = len(accessible)
+    definitions = accessible[(page - 1) * size : (page - 1) * size + size]
     dimension_map = await _dimensions_by_metric(session, [item.id for item in definitions])
     items = [
         MetricSummary(
@@ -121,7 +125,7 @@ async def list_metrics(
 async def get_metric(
     name: str,
     session: SessionDep,
-    _user: MetricUser,
+    user: MetricUser,
 ) -> ApiResponse[MetricDetail]:
     """Return one metric with SQL expression, dimensions and access roles."""
     definition = (
@@ -129,6 +133,8 @@ async def get_metric(
     ).scalar_one_or_none()
     if definition is None:
         raise NotFoundError(f"metric {name!r} not found")
+    if not _can_access(user.roles, definition):
+        raise PermissionDeniedError(f"role cannot access metric {name!r}")
 
     dimensions = list(
         (

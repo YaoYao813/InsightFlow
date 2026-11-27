@@ -303,6 +303,8 @@ data: {
 }
 ```
 
+> Phase 3：工具执行前按角色注入 RLS，并按列策略改写脱敏表达式；`query_audit` 记录改写后的 SQL。
+
 **SSE 规则：**
 
 - 每个事件有 `event:` 和 `data:`；服务端每 15s 发送 `: heartbeat`。
@@ -382,6 +384,8 @@ Query：`page`、`size`、`status`。
 ## 4. 语义层与元数据接口
 
 ### `GET /api/v1/metrics`
+
+> Phase 3：仅返回当前角色可访问的指标（按 `metric_definition.access_roles` 过滤）；无权指标在详情接口返回 403。
 
 Query：`q`（搜索）、`status`（approved/draft）、`page`、`size`。
 
@@ -523,6 +527,8 @@ Query：`data_source`、`q`、`page`、`size`。返回表元数据（只返回�
 ## 6. 审计接口
 
 ### `GET /api/v1/audit/queries`
+
+> Phase 3 已实现；需要 `audit:read`。返回的 `sql_text` 是应用 RLS/脱敏后的实际执行 SQL。
 
 Query：`user_id`、`status`（allowed/blocked/error/timeout）、`from`、`to`、`page`、`size`。
 

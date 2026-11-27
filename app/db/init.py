@@ -18,7 +18,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.logging import get_logger, setup_logging
 from app.core.security import hash_password
-from app.db.models import AppUser, Base, DataSource, Role, UserRole
+from app.db.models import (
+    AppUser,
+    Base,
+    ColumnCatalog,
+    ColumnMaskPolicy,
+    DataSource,
+    RlsPolicy,
+    Role,
+    TableCatalog,
+    UserRole,
+)
 from app.db.session import dispose_engine, get_engine, get_sessionmaker
 
 logger = get_logger(__name__)
@@ -74,7 +84,14 @@ async def seed(
     Demo users get a password hash. Without an explicit demo password a random
     one is generated and returned once (never logged).
     """
-    created = {"roles": 0, "users": 0, "user_roles": 0, "data_sources": 0}
+    created = {
+        "roles": 0,
+        "users": 0,
+        "user_roles": 0,
+        "data_sources": 0,
+        "rls_policies": 0,
+        "column_masks": 0,
+    }
     result = SeedResult(counts=created)
 
     role_by_name: dict[str, Role] = {}
@@ -118,20 +135,107 @@ async def seed(
         await session.execute(select(DataSource).where(DataSource.name == "local_duckdb"))
     ).scalar_one_or_none()
     if source is None:
-        session.add(
-            DataSource(
-                name="local_duckdb",
-                type="duckdb",
-                dialect="duckdb",
-                connection_secret_ref="env:DUCKDB_PATH",
-                is_read_only=True,
-                status="active",
-            )
+        source = DataSource(
+            name="local_duckdb",
+            type="duckdb",
+            dialect="duckdb",
+            connection_secret_ref="env:DUCKDB_PATH",
+            is_read_only=True,
+            status="active",
         )
+        session.add(source)
         created["data_sources"] += 1
+    await session.flush()
+
+    created["rls_policies"] = await _seed_operations_rls(
+        session, role_by_name["operations"], source.id
+    )
+    created["column_masks"] = await _seed_operations_masks(session, role_by_name["operations"])
 
     await session.commit()
     return result
+
+
+async def _seed_operations_masks(session: AsyncSession, role: Role) -> int:
+    """Demo masking: operations sees partially masked email/phone columns."""
+    columns = list(
+        (
+            await session.execute(
+                select(ColumnCatalog)
+                .join(TableCatalog, TableCatalog.id == ColumnCatalog.table_id)
+                .where(
+                    TableCatalog.table_name == "dim_user",
+                    ColumnCatalog.column_name.in_(["email_masked", "phone_masked"]),
+                )
+            )
+        ).scalars()
+    )
+    created = 0
+    for column in columns:
+        policy = (
+            await session.execute(
+                select(ColumnMaskPolicy).where(
+                    ColumnMaskPolicy.role_id == role.id,
+                    ColumnMaskPolicy.column_id == column.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if policy is None:
+            session.add(
+                ColumnMaskPolicy(
+                    role_id=role.id,
+                    column_id=column.id,
+                    mask_type="partial",
+                    config={"prefix": 1, "suffix": 4},
+                )
+            )
+            created += 1
+    return created
+
+
+async def _seed_operations_rls(
+    session: AsyncSession,
+    role: Role,
+    data_source_id,
+) -> int:
+    """Demo RLS: operations only sees channels 1-3, including via joins/CTEs."""
+    rules = {
+        "fact_order": "channel_id IN (1, 2, 3)",
+        "fact_order_item": (
+            "order_id IN (SELECT order_id FROM fact_order WHERE channel_id IN (1, 2, 3))"
+        ),
+        "fact_refund": (
+            "order_id IN (SELECT order_id FROM fact_order WHERE channel_id IN (1, 2, 3))"
+        ),
+        "dim_channel": "channel_id IN (1, 2, 3)",
+    }
+    created = 0
+    for table_name, expression in rules.items():
+        policy = (
+            await session.execute(
+                select(RlsPolicy).where(
+                    RlsPolicy.role_id == role.id,
+                    RlsPolicy.data_source_id == data_source_id,
+                    RlsPolicy.table_name == table_name,
+                )
+            )
+        ).scalar_one_or_none()
+        if policy is None:
+            session.add(
+                RlsPolicy(
+                    role_id=role.id,
+                    data_source_id=data_source_id,
+                    table_name=table_name,
+                    filter_expression=expression,
+                    description="demo: operations restricted to channels 1-3",
+                    enabled=True,
+                )
+            )
+            created += 1
+        else:
+            policy.filter_expression = expression
+            policy.enabled = True
+    return created
 
 
 async def create_tables() -> None:

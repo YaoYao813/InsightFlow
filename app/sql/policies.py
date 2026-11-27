@@ -2,13 +2,27 @@
 
 from __future__ import annotations
 
+import uuid
 from functools import lru_cache
 from pathlib import Path
+from typing import Protocol
 
 from app.core.config import get_settings
 from app.semantic.loader import load_bundle
 from app.semantic.models import WarehouseSchema
 from app.sql.guard import GuardPolicy
+from app.sql.masking import MaskRule
+from app.sql.rls import RlsRule
+
+
+class SecurityPolicyProvider(Protocol):
+    """Loads role-scoped RLS/masking rules from the metadata layer."""
+
+    async def rls_rules(
+        self, roles: list[str], data_source_id: uuid.UUID | None
+    ) -> list[RlsRule]: ...
+
+    async def mask_rules(self, roles: list[str]) -> list[MaskRule]: ...
 
 
 def build_guard_policy(
