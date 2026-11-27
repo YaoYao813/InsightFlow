@@ -1,0 +1,353 @@
+# OLAP star schema exposed to the semantic layer.
+# This file is the whitelist source for SQL governance (tables/columns/dimensions).
+data_source:
+  name: local_duckdb
+  type: duckdb
+  dialect: duckdb
+  connection_secret_ref: env:DUCKDB_PATH
+  is_read_only: true
+
+tables:
+  dim_date:
+    description: 日期维度
+    allowed: true
+    columns:
+      date_key:
+        data_type: DATE
+        nullable: false
+        description: 日期主键
+      year:
+        data_type: INTEGER
+        nullable: false
+        description: 年
+      quarter:
+        data_type: INTEGER
+        nullable: false
+        description: 季度 1-4
+      month:
+        data_type: INTEGER
+        nullable: false
+        description: 月 1-12
+      week:
+        data_type: INTEGER
+        nullable: false
+        description: ISO 周
+      day_of_week:
+        data_type: INTEGER
+        nullable: false
+        description: 周几 1-7
+      is_weekend:
+        data_type: BOOLEAN
+        nullable: false
+        description: 是否周末
+      is_holiday:
+        data_type: BOOLEAN
+        nullable: false
+        description: 是否节假日
+
+  dim_user:
+    description: 用户维度，仅存放脱敏字段
+    allowed: true
+    columns:
+      user_id:
+        data_type: BIGINT
+        nullable: false
+        description: 用户主键
+      username:
+        data_type: VARCHAR
+        nullable: false
+        description: 脱敏用户名
+      email_masked:
+        data_type: VARCHAR
+        nullable: true
+        description: 脱敏邮箱
+      phone_masked:
+        data_type: VARCHAR
+        nullable: true
+        description: 脱敏手机号
+      register_time:
+        data_type: TIMESTAMP
+        nullable: false
+        description: 注册时间
+      user_level:
+        data_type: VARCHAR
+        nullable: false
+        description: 用户等级
+      region:
+        data_type: VARCHAR
+        nullable: false
+        description: 大区
+      channel:
+        data_type: VARCHAR
+        nullable: false
+        description: 获客渠道
+
+  dim_product:
+    description: 商品维度
+    allowed: true
+    columns:
+      product_id:
+        data_type: BIGINT
+        nullable: false
+        description: 商品主键
+      product_name:
+        data_type: VARCHAR
+        nullable: false
+        description: 商品名称
+      category_id:
+        data_type: BIGINT
+        nullable: false
+        description: 品类主键
+      category_name:
+        data_type: VARCHAR
+        nullable: false
+        description: 品类名称
+      brand:
+        data_type: VARCHAR
+        nullable: false
+        description: 品牌
+      original_price:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 原价
+      status:
+        data_type: VARCHAR
+        nullable: false
+        description: on_sale/off_sale
+
+  dim_channel:
+    description: 渠道维度
+    allowed: true
+    columns:
+      channel_id:
+        data_type: BIGINT
+        nullable: false
+        description: 渠道主键
+      channel_name:
+        data_type: VARCHAR
+        nullable: false
+        description: 渠道名称
+      channel_type:
+        data_type: VARCHAR
+        nullable: false
+        description: 自然流量/广告/活动/私域
+
+  fact_order:
+    description: 订单事实表
+    allowed: true
+    columns:
+      order_id:
+        data_type: BIGINT
+        nullable: false
+        description: 订单主键
+      order_no:
+        data_type: VARCHAR
+        nullable: false
+        description: 订单号
+      user_id:
+        data_type: BIGINT
+        nullable: false
+        description: 用户 ID
+      channel_id:
+        data_type: BIGINT
+        nullable: false
+        description: 渠道 ID
+      order_date_key:
+        data_type: DATE
+        nullable: false
+        description: 下单日期
+      order_time:
+        data_type: TIMESTAMP
+        nullable: false
+        description: 下单时间
+      order_status:
+        data_type: VARCHAR
+        nullable: false
+        description: paid/refunded/cancelled
+      order_amount:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 原价金额
+      discount_amount:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 优惠金额
+      pay_amount:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 实付金额
+      pay_time:
+        data_type: TIMESTAMP
+        nullable: true
+        description: 支付时间
+      cancel_time:
+        data_type: TIMESTAMP
+        nullable: true
+        description: 取消时间
+      is_new_user:
+        data_type: BOOLEAN
+        nullable: false
+        description: 是否新客订单
+      province:
+        data_type: VARCHAR
+        nullable: false
+        description: 省份
+      city:
+        data_type: VARCHAR
+        nullable: false
+        description: 城市
+
+  fact_order_item:
+    description: 订单明细事实表
+    allowed: true
+    columns:
+      order_item_id:
+        data_type: BIGINT
+        nullable: false
+        description: 明细主键
+      order_id:
+        data_type: BIGINT
+        nullable: false
+        description: 订单 ID
+      product_id:
+        data_type: BIGINT
+        nullable: false
+        description: 商品 ID
+      quantity:
+        data_type: INTEGER
+        nullable: false
+        description: 数量
+      unit_price:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 单价
+      item_amount:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 明细金额
+      discount_amount:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 明细优惠
+
+  fact_refund:
+    description: 退款事实表
+    allowed: true
+    columns:
+      refund_id:
+        data_type: BIGINT
+        nullable: false
+        description: 退款主键
+      order_id:
+        data_type: BIGINT
+        nullable: false
+        description: 订单 ID
+      order_item_id:
+        data_type: BIGINT
+        nullable: true
+        description: 明细 ID
+      refund_time:
+        data_type: TIMESTAMP
+        nullable: false
+        description: 退款时间
+      refund_amount:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 退款金额
+      refund_reason:
+        data_type: VARCHAR
+        nullable: false
+        description: 退款原因
+      refund_status:
+        data_type: VARCHAR
+        nullable: false
+        description: success/processing/rejected
+
+  fact_seckill_event:
+    description: 秒杀活动事实表
+    allowed: true
+    columns:
+      event_id:
+        data_type: BIGINT
+        nullable: false
+        description: 活动主键
+      product_id:
+        data_type: BIGINT
+        nullable: false
+        description: 商品 ID
+      seckill_price:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 秒杀价
+      stock:
+        data_type: INTEGER
+        nullable: false
+        description: 库存
+      start_time:
+        data_type: TIMESTAMP
+        nullable: false
+        description: 开始时间
+      end_time:
+        data_type: TIMESTAMP
+        nullable: false
+        description: 结束时间
+      status:
+        data_type: VARCHAR
+        nullable: false
+        description: pending/running/ended
+      sold_count:
+        data_type: INTEGER
+        nullable: false
+        description: 已售数量
+      gmv:
+        data_type: "DECIMAL(18,2)"
+        nullable: false
+        description: 活动 GMV
+
+  fact_inventory_snapshot:
+    description: 库存快照事实表
+    allowed: true
+    columns:
+      snapshot_id:
+        data_type: BIGINT
+        nullable: false
+        description: 快照主键
+      product_id:
+        data_type: BIGINT
+        nullable: false
+        description: 商品 ID
+      snapshot_time:
+        data_type: TIMESTAMP
+        nullable: false
+        description: 快照时间
+      stock:
+        data_type: INTEGER
+        nullable: false
+        description: 总库存
+      locked_stock:
+        data_type: INTEGER
+        nullable: false
+        description: 锁定库存
+      available_stock:
+        data_type: INTEGER
+        nullable: false
+        description: 可售库存
+
+dimensions:
+  date: dim_date.date_key
+  year: dim_date.year
+  quarter: dim_date.quarter
+  month: dim_date.month
+  week: dim_date.week
+  channel: dim_channel.channel_name
+  channel_type: dim_channel.channel_type
+  category: dim_product.category_name
+  brand: dim_product.brand
+  product: dim_product.product_name
+  user_level: dim_user.user_level
+  region: dim_user.region
+  user_channel: dim_user.channel
+  new_user: fact_order.is_new_user
+  order_status: fact_order.order_status
+  province: fact_order.province
+  refund_reason: fact_refund.refund_reason

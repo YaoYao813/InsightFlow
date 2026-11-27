@@ -1,0 +1,14 @@
+.venv
+venv
+__pycache__
+*.py[cod]
+.git
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.env
+data/*.duckdb
+data/*.duckdb.wal
+app/evals/reports
+logs
+tests

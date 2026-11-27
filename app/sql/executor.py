@@ -1,0 +1,92 @@
+"""Read-only SQL executor. Guard runs first, always."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import duckdb
+from pydantic import BaseModel, Field
+
+from app.core.errors import QueryTimeoutError, SqlExecutionError
+from app.data.olap import connect_read_only
+from app.sql.guard import GuardPolicy, validate_sql
+
+
+class ColumnMeta(BaseModel):
+    name: str
+    type: str = "UNKNOWN"
+
+
+class QueryResult(BaseModel):
+    columns: list[ColumnMeta] = Field(default_factory=list)
+    rows: list[list[Any]] = Field(default_factory=list)
+    row_count: int = 0
+    truncated: bool = False
+    latency_ms: int = 0
+    sql: str = ""
+    tables: list[str] = Field(default_factory=list)
+    limit_applied: int | None = None
+
+
+class ReadOnlyExecutor:
+    """Execute governance-approved SQL against a read-only DuckDB snapshot."""
+
+    def __init__(
+        self,
+        db_path: Path | str,
+        policy: GuardPolicy,
+        *,
+        max_rows: int | None = None,
+        timeout_ms: int = 30_000,
+    ) -> None:
+        self.db_path = Path(db_path)
+        self.policy = policy
+        self.max_rows = max_rows or policy.max_rows
+        self.timeout_ms = timeout_ms
+
+    def execute(self, sql: str) -> QueryResult:
+        """Validate then execute; never write to the analytics database."""
+        guarded = validate_sql(sql, self.policy)
+        start = time.perf_counter()
+        connection = connect_read_only(self.db_path)
+        timer = threading.Timer(self.timeout_ms / 1000, connection.interrupt)
+        timer.daemon = True
+        timer.start()
+        try:
+            cursor = connection.execute(guarded.sql)
+            description = cursor.description or []
+            columns = [
+                ColumnMeta(name=str(item[0]), type=str(item[1]) if len(item) > 1 else "UNKNOWN")
+                for item in description
+            ]
+            rows = [list(row) for row in cursor.fetchmany(self.max_rows + 1)]
+            truncated = len(rows) > self.max_rows or (
+                len(rows) == self.max_rows and guarded.limit_applied >= self.max_rows
+            )
+            rows = rows[: self.max_rows]
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            return QueryResult(
+                columns=columns,
+                rows=rows,
+                row_count=len(rows),
+                truncated=truncated,
+                latency_ms=latency_ms,
+                sql=guarded.sql,
+                tables=list(guarded.tables),
+                limit_applied=guarded.limit_applied,
+            )
+        except duckdb.InterruptException as exc:
+            raise QueryTimeoutError(f"query exceeded timeout of {self.timeout_ms} ms") from exc
+        except duckdb.Error as exc:
+            raise SqlExecutionError(_readable_duckdb_error(exc)) from exc
+        finally:
+            timer.cancel()
+            connection.close()
+
+
+def _readable_duckdb_error(exc: Exception) -> str:
+    message = str(exc).strip().replace("\n", " ")
+    return message[:500] or exc.__class__.__name__

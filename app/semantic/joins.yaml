@@ -1,0 +1,72 @@
+joins:
+  - left_table: fact_order
+    right_table: dim_user
+    join_type: left
+    condition: fact_order.user_id = dim_user.user_id
+    cardinality: N:1
+    is_default: true
+    description: 订单关联用户属性
+
+  - left_table: fact_order
+    right_table: dim_channel
+    join_type: left
+    condition: fact_order.channel_id = dim_channel.channel_id
+    cardinality: N:1
+    is_default: true
+    description: 订单关联渠道
+
+  - left_table: fact_order
+    right_table: dim_date
+    join_type: inner
+    condition: fact_order.order_date_key = dim_date.date_key
+    cardinality: N:1
+    is_default: true
+    description: 订单关联日期维度
+
+  - left_table: fact_order_item
+    right_table: fact_order
+    join_type: inner
+    condition: fact_order_item.order_id = fact_order.order_id
+    cardinality: N:1
+    is_default: true
+    description: 订单明细关联订单
+
+  - left_table: fact_order_item
+    right_table: dim_product
+    join_type: left
+    condition: fact_order_item.product_id = dim_product.product_id
+    cardinality: N:1
+    is_default: true
+    description: 明细关联商品
+
+  - left_table: fact_refund
+    right_table: fact_order
+    join_type: inner
+    condition: fact_refund.order_id = fact_order.order_id
+    cardinality: N:1
+    is_default: true
+    description: 退款关联订单
+
+  - left_table: fact_refund
+    right_table: fact_order_item
+    join_type: left
+    condition: fact_refund.order_item_id = fact_order_item.order_item_id
+    cardinality: N:1
+    is_default: false
+    description: 退款关联订单明细
+
+  - left_table: fact_seckill_event
+    right_table: dim_product
+    join_type: left
+    condition: fact_seckill_event.product_id = dim_product.product_id
+    cardinality: N:1
+    is_default: true
+    description: 秒杀活动关联商品
+
+  - left_table: fact_inventory_snapshot
+    right_table: dim_product
+    join_type: left
+    condition: fact_inventory_snapshot.product_id = dim_product.product_id
+    cardinality: N:1
+    is_default: true
+    description: 库存快照关联商品

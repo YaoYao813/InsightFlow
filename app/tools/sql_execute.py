@@ -1,0 +1,155 @@
+"""sql_execute tool: guard → read-only executor → audit.
+
+Agents never touch the database directly; this tool is the only execution path.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from typing import Any
+
+from pydantic import Field
+
+from app.core.errors import QueryTimeoutError, SqlExecutionError, SqlGuardError
+from app.core.schemas import BaseSchema
+from app.data.audit import QueryAuditEntry, QueryAuditRepository, preview_rows
+from app.sql.executor import ColumnMeta, ReadOnlyExecutor
+from app.tools.registry import ToolContext, ToolSpec
+
+
+class SqlExecuteArgs(BaseSchema):
+    sql: str = Field(min_length=1, max_length=20_000)
+    max_rows: int | None = Field(default=None, ge=1, le=10_000)
+
+
+class SqlExecuteResult(BaseSchema):
+    columns: list[ColumnMeta]
+    rows: list[list[Any]]
+    row_count: int
+    truncated: bool
+    latency_ms: int
+    tables: list[str]
+    limit_applied: int | None = None
+    audit_id: uuid.UUID | None = None
+
+
+class SqlExecuteTool:
+    """Internal, admin-only tool that executes governed read-only SQL."""
+
+    spec = ToolSpec(
+        name="sql_execute",
+        description="Execute a single governed read-only SQL statement and audit it",
+        required_scopes=["admin:*"],
+    )
+
+    def __init__(
+        self,
+        executor: ReadOnlyExecutor,
+        audit_repository: QueryAuditRepository | None = None,
+    ) -> None:
+        self.executor = executor
+        self.audit_repository = audit_repository
+
+    async def run(self, args: BaseSchema, context: ToolContext) -> SqlExecuteResult:
+        if not isinstance(args, SqlExecuteArgs):
+            raise TypeError("sql_execute expects SqlExecuteArgs")
+        started = time.perf_counter()
+        try:
+            result = await asyncio.to_thread(self.executor.execute, args.sql)
+        except SqlGuardError as exc:
+            await self._audit(
+                context,
+                args.sql,
+                status="blocked",
+                reason=exc.reason,
+                latency_ms=_elapsed_ms(started),
+            )
+            raise
+        except QueryTimeoutError as exc:
+            await self._audit(
+                context,
+                args.sql,
+                status="timeout",
+                reason=exc.message,
+                latency_ms=_elapsed_ms(started),
+            )
+            raise
+        except SqlExecutionError as exc:
+            await self._audit(
+                context,
+                args.sql,
+                status="error",
+                reason=exc.message,
+                latency_ms=_elapsed_ms(started),
+            )
+            raise
+
+        rows = result.rows
+        if args.max_rows is not None:
+            rows = rows[: args.max_rows]
+        audit_id = await self._audit(
+            context,
+            result.sql,
+            status="allowed",
+            tables=result.tables,
+            row_count=len(rows),
+            latency_ms=result.latency_ms,
+            result_preview=preview_rows(rows),
+        )
+        return SqlExecuteResult(
+            columns=result.columns,
+            rows=rows,
+            row_count=len(rows),
+            truncated=result.truncated or len(rows) < result.row_count,
+            latency_ms=result.latency_ms,
+            tables=result.tables,
+            limit_applied=result.limit_applied,
+            audit_id=audit_id,
+        )
+
+    async def _audit(
+        self,
+        context: ToolContext,
+        sql_text: str,
+        *,
+        status: str,
+        reason: str | None = None,
+        tables: list[str] | None = None,
+        row_count: int | None = None,
+        latency_ms: int | None = None,
+        result_preview: str | None = None,
+    ) -> uuid.UUID | None:
+        if self.audit_repository is None:
+            return None
+        entry = QueryAuditEntry(
+            sql_text=sql_text,
+            status=status,  # type: ignore[arg-type]
+            user_id=context.user_id,
+            data_source_id=context.data_source_id,
+            agent_run_id=context.agent_run_id,
+            question=context.question,
+            tables=tables or [],
+            row_count=row_count,
+            latency_ms=latency_ms,
+            block_reason=reason,
+            result_preview=result_preview,
+        )
+        return await self.audit_repository.write(entry)
+
+
+def _elapsed_ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
+
+
+def build_default_registry(
+    executor: ReadOnlyExecutor,
+    audit_repository: QueryAuditRepository | None = None,
+):
+    """Registry used by the application; later phases add more tools."""
+    from app.tools.registry import ToolRegistry
+
+    registry = ToolRegistry()
+    registry.register(SqlExecuteTool(executor, audit_repository))
+    return registry

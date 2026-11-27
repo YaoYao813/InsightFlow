@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.env.local
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local analytics data / generated artifacts
+data/*.duckdb
+data/*.duckdb.wal
+data/warehouse.duckdb
+data/chroma/
+app/evals/reports/
+logs/
+
+# IDE
+.idea/
+.vscode/
+.DS_Store

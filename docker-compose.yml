@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: insightflow
+      POSTGRES_PASSWORD: insightflow
+      POSTGRES_DB: insightflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U insightflow -d insightflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      APP_ENV: docker
+      DATABASE_URL: postgresql+asyncpg://insightflow:insightflow@postgres:5432/insightflow
+      REDIS_URL: redis://redis:6379/0
+      DUCKDB_PATH: /app/data/warehouse.duckdb
+      SEMANTIC_DIR: /app/app/semantic
+      QUERY_MAX_ROWS: "1000"
+      QUERY_TIMEOUT_MS: "30000"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head &&
+             python -m app.db.init --seed-only &&
+             python -m app.data.build_warehouse &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+volumes:
+  pgdata:
+
+# Optional: chroma (Phase 4 RAG only)
+#  chroma:
+#    image: chromadb/chroma:0.5.5
+#    ports: ["8001:8000"]
+#    volumes: ["./data/chroma:/chroma/chroma"]

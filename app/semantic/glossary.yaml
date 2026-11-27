@@ -1,0 +1,84 @@
+terms:
+  - term: GMV
+    synonyms: [成交总额, 交易额, 销售额]
+    definition: 成交总额，等于有效订单的实付金额之和；默认排除取消订单，退款是否回冲按指标口径单独说明
+    examples: 2025 年 11 月 GMV = 该月有效订单 pay_amount 之和
+    owner: finance
+    status: approved
+
+  - term: 客单价
+    synonyms: [AOV, 平均订单金额]
+    definition: 客单价 = GMV / 订单数，用于衡量单笔订单的平均成交金额
+    examples: 本月 GMV 100 万、订单 2 万单，则客单价 50 元
+    owner: finance
+    status: approved
+
+  - term: 退款率
+    synonyms: [退货率, 退款占比]
+    definition: 退款率 = 成功退款金额 / 同期 GMV；默认按退款时间归属，GMV 按订单时间归属
+    examples: 本月退款 5 万、GMV 100 万，则退款率 5%
+    owner: finance
+    status: approved
+
+  - term: 复购率
+    synonyms: [重复购买率, 二次购买率]
+    definition: 窗口内下单次数大于等于 2 的用户占下单用户的比例
+    examples: 最近 90 天有 1000 个下单用户，其中 300 人下单 2 次及以上，复购率 30%
+    owner: operations
+    status: approved
+
+  - term: 新客
+    synonyms: [新用户, 首单用户]
+    definition: 在统计窗口内完成首次支付的用户；以订单 is_new_user 标记为准
+    examples: 新客 GMV 只统计新客订单实付金额
+    owner: operations
+    status: approved
+
+  - term: 渠道
+    synonyms: [流量渠道, 来源渠道]
+    definition: 用户下单来源，分为自然流量、广告、活动、私域等类型
+    examples: 信息流广告属于广告类渠道
+    owner: operations
+    status: approved
+
+  - term: 品类
+    synonyms: [类目, 分类]
+    definition: 商品所属业务分类，如数码、家电、服饰、美妆、食品、家居
+    examples: 手机属于数码品类
+    owner: operations
+    status: approved
+
+  - term: 动销率
+    synonyms: [售罄率, 销售去化率]
+    definition: 已售数量 / 可售库存，用于衡量商品或活动的销售去化程度
+    examples: 秒杀活动库存 1000 件、售出 800 件，动销率 80%
+    owner: operations
+    status: approved
+
+  - term: 秒杀
+    synonyms: [限时抢购, 闪购]
+    definition: 限时限量的促销活动，数据来自 fact_seckill_event
+    examples: 双 11 零点秒杀场次
+    owner: operations
+    status: approved
+
+  - term: 可售库存
+    synonyms: [可用库存, 现货库存]
+    definition: 库存快照中扣除锁定库存后的可售数量
+    examples: 总库存 100、锁定 20，则可售库存 80
+    owner: operations
+    status: approved
+
+  - term: 自然月
+    synonyms: [日历月, 当月]
+    definition: 从当月 1 日 00:00:00 到当月最后一日 23:59:59，时区 Asia/Shanghai
+    examples: 2025 年 11 月自然月为 2025-11-01 至 2025-11-30
+    owner: operations
+    status: approved
+
+  - term: 环比
+    synonyms: [MoM, 月环比]
+    definition: 当前周期与上一个等长周期相比的变化率
+    examples: 11 月 GMV 110 万、10 月 100 万，环比 +10%
+    owner: finance
+    status: approved

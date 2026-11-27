@@ -1,0 +1,24 @@
+metrics:
+  new_user_count:
+    display_name: 新客数
+    description: 窗口内首单用户数，按 is_new_user 标记去重统计
+    sql_expression: "COUNT(DISTINCT CASE WHEN fact_order.is_new_user THEN fact_order.user_id END)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, month, channel, channel_type, region]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1
+
+  repurchase_rate:
+    display_name: 复购率
+    description: 复购率 = 窗口内下单次数 >= 2 的用户数 / 下单用户数；需先按用户聚合，排除取消订单
+    sql_expression: "COUNT(DISTINCT CASE WHEN user_order_count >= 2 THEN user_id END) / NULLIF(COUNT(DISTINCT user_id), 0)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, month, channel, channel_type, user_level, region]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1

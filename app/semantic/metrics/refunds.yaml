@@ -1,0 +1,36 @@
+metrics:
+  refund_amount:
+    display_name: 退款金额
+    description: 已成功退款金额，按退款时间统计
+    sql_expression: "SUM(fact_refund.refund_amount)"
+    source_table: fact_refund
+    default_time_column: refund_time
+    dimensions: [date, month, channel, category, brand, refund_reason]
+    owner: finance
+    access_roles: [admin, finance, analyst]
+    status: approved
+    version: 1
+
+  refund_order_count:
+    display_name: 退款订单数
+    description: 发生成功退款的去重订单数，按退款时间统计
+    sql_expression: "COUNT(DISTINCT fact_refund.order_id)"
+    source_table: fact_refund
+    default_time_column: refund_time
+    dimensions: [date, month, channel, category, refund_reason]
+    owner: finance
+    access_roles: [admin, finance, analyst]
+    status: approved
+    version: 1
+
+  refund_rate:
+    display_name: 退款率
+    description: 退款率 = 成功退款金额 / 同期 GMV；需按 order_id 关联 fact_order，GMV 排除取消订单
+    sql_expression: "SUM(fact_refund.refund_amount) / NULLIF(SUM(fact_order.pay_amount), 0)"
+    source_table: fact_refund
+    default_time_column: refund_time
+    dimensions: [date, month, channel, category, refund_reason]
+    owner: finance
+    access_roles: [admin, finance, analyst]
+    status: approved
+    version: 1

@@ -1,0 +1,84 @@
+metrics:
+  gmv:
+    display_name: GMV
+    description: 成交总额，按订单下单日期统计，口径为实付金额且排除取消订单
+    sql_expression: "SUM(fact_order.pay_amount)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, year, month, week, channel, channel_type, category, brand, product, user_level, region, new_user, province]
+    owner: finance
+    access_roles: [admin, finance, operations, analyst, viewer]
+    status: approved
+    version: 1
+
+  order_count:
+    display_name: 订单数
+    description: 已支付订单数量，按订单下单日期统计，排除取消订单
+    sql_expression: "COUNT(DISTINCT fact_order.order_id)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, year, month, week, channel, channel_type, category, brand, user_level, region, new_user, province]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst, viewer]
+    status: approved
+    version: 1
+
+  aov:
+    display_name: 客单价
+    description: 客单价 = GMV / 订单数，按下单日期统计，排除取消订单
+    sql_expression: "SUM(fact_order.pay_amount) / NULLIF(COUNT(DISTINCT fact_order.order_id), 0)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, month, channel, channel_type, category, user_level, region, new_user]
+    owner: finance
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1
+
+  discount_amount:
+    display_name: 优惠金额
+    description: 优惠总额，按下单日期统计，排除取消订单
+    sql_expression: "SUM(fact_order.discount_amount)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, month, channel, channel_type, category, user_level, region]
+    owner: finance
+    access_roles: [admin, finance, analyst]
+    status: approved
+    version: 1
+
+  paid_user_count:
+    display_name: 支付用户数
+    description: 去重支付用户数，按下单日期统计，排除取消订单
+    sql_expression: "COUNT(DISTINCT fact_order.user_id)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, month, channel, channel_type, user_level, region, new_user]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1
+
+  item_quantity:
+    display_name: 销量
+    description: 商品销售件数，按订单明细汇总，排除取消订单
+    sql_expression: "SUM(fact_order_item.quantity)"
+    source_table: fact_order_item
+    default_time_column: null
+    dimensions: [category, brand, product, channel, user_level, region]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1
+
+  new_user_gmv:
+    display_name: 新客 GMV
+    description: 新客订单实付金额合计，口径与 GMV 一致且 is_new_user = true
+    sql_expression: "SUM(CASE WHEN fact_order.is_new_user THEN fact_order.pay_amount ELSE 0 END)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, month, channel, channel_type, category, region]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1

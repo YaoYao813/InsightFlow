@@ -1,0 +1,150 @@
+"""FastAPI application entrypoint."""
+
+from __future__ import annotations
+
+import uuid
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.api.routes import chat, health, metrics
+from app.core.config import Settings, get_settings
+from app.core.errors import AppError
+from app.core.logging import (
+    get_logger,
+    get_request_id,
+    reset_request_id,
+    set_request_id,
+    setup_logging,
+)
+from app.core.schemas import ApiResponse
+from app.db.session import dispose_engine
+
+logger = get_logger(__name__)
+
+_HTTP_ERROR_CODES = {
+    400: 1001,
+    401: 1002,
+    403: 1003,
+    404: 1004,
+    429: 1005,
+}
+
+
+def _request_id(request: Request) -> str | None:
+    return getattr(request.state, "request_id", None) or get_request_id()
+
+
+def _envelope(
+    code: int,
+    message: str,
+    *,
+    request_id: str | None,
+    data: Any = None,
+) -> dict[str, Any]:
+    return ApiResponse[Any](
+        code=code,
+        message=message,
+        data=data,
+        request_id=request_id,
+    ).model_dump(mode="json")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Application factory (tests inject their own Settings)."""
+    cfg = settings or get_settings()
+    setup_logging(cfg.log_level)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        logger.info(
+            "insightflow starting",
+            extra={"extra_fields": {"env": cfg.app_env, "version": cfg.app_version}},
+        )
+        yield
+        await dispose_engine()
+        logger.info("insightflow stopped")
+
+    app = FastAPI(
+        title="InsightFlow",
+        version=cfg.app_version,
+        description="Read-only, auditable business analytics platform",
+        lifespan=lifespan,
+    )
+    app.state.settings = cfg
+
+    @app.middleware("http")
+    async def request_id_middleware(request: Request, call_next):  # noqa: ANN001, ANN202
+        incoming = request.headers.get("X-Request-ID")
+        request_id = incoming[:64] if incoming else f"req_{uuid.uuid4().hex[:16]}"
+        request.state.request_id = request_id
+        token = set_request_id(request_id)
+        try:
+            response = await call_next(request)
+        finally:
+            reset_request_id(token)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
+    @app.exception_handler(AppError)
+    async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
+        logger.warning(
+            "application error",
+            extra={"extra_fields": {"code": exc.code, "reason": exc.message}},
+        )
+        return JSONResponse(
+            status_code=exc.http_status,
+            content=_envelope(
+                exc.code,
+                exc.message,
+                request_id=_request_id(request),
+                data=exc.details or None,
+            ),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content=_envelope(
+                1001,
+                "invalid request parameters",
+                request_id=_request_id(request),
+                data={"errors": jsonable_encoder(exc.errors())},
+            ),
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = _HTTP_ERROR_CODES.get(exc.status_code, 5000)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=_envelope(
+                code,
+                str(exc.detail),
+                request_id=_request_id(request),
+            ),
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("unhandled error", extra={"extra_fields": {"error": str(exc)}})
+        return JSONResponse(
+            status_code=500,
+            content=_envelope(5000, "internal error", request_id=_request_id(request)),
+        )
+
+    app.include_router(health.router)
+    app.include_router(metrics.router)
+    app.include_router(chat.router)
+    return app
+
+
+app = create_app()

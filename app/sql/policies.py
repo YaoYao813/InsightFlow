@@ -1,0 +1,49 @@
+"""Build guard policies from the semantic warehouse schema."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from app.core.config import get_settings
+from app.semantic.loader import load_bundle
+from app.semantic.models import WarehouseSchema
+from app.sql.guard import GuardPolicy
+
+
+def build_guard_policy(
+    schema: WarehouseSchema,
+    *,
+    max_rows: int = 1000,
+) -> GuardPolicy:
+    """Derive allowed tables/columns from the semantic schema (single truth)."""
+    tables: set[str] = set()
+    columns: dict[str, frozenset[str]] = {}
+    for table_name, table in schema.tables.items():
+        normalized = table_name.lower()
+        if not table.allowed:
+            continue
+        tables.add(normalized)
+        columns[normalized] = frozenset(
+            column_name.lower() for column_name, column in table.columns.items() if column.allowed
+        )
+    return GuardPolicy(
+        allowed_tables=frozenset(tables),
+        allowed_columns=columns,
+        max_rows=max_rows,
+        dialect=schema.data_source.dialect,
+    )
+
+
+@lru_cache(maxsize=4)
+def get_default_guard_policy(
+    semantic_dir: Path | None = None,
+    max_rows: int | None = None,
+) -> GuardPolicy:
+    """Load the repository semantic layer once and build its guard policy."""
+    settings = get_settings()
+    bundle = load_bundle(semantic_dir or settings.semantic_dir)
+    return build_guard_policy(
+        bundle.warehouse,
+        max_rows=max_rows or settings.query_max_rows,
+    )

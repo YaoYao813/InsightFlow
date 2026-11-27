@@ -1,0 +1,36 @@
+metrics:
+  seckill_gmv:
+    display_name: 秒杀 GMV
+    description: 秒杀活动成交额，按活动开始时间统计，仅统计已结束活动
+    sql_expression: "SUM(CASE WHEN fact_seckill_event.status = 'ended' THEN fact_seckill_event.gmv ELSE 0 END)"
+    source_table: fact_seckill_event
+    default_time_column: start_time
+    dimensions: [date, month, category, brand, product]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1
+
+  available_stock:
+    display_name: 可售库存
+    description: 库存快照中的可售库存合计，按快照时间统计
+    sql_expression: "SUM(fact_inventory_snapshot.available_stock)"
+    source_table: fact_inventory_snapshot
+    default_time_column: snapshot_time
+    dimensions: [date, month, category, brand, product]
+    owner: operations
+    access_roles: [admin, operations, analyst]
+    status: approved
+    version: 1
+
+  sku_sell_through:
+    display_name: 秒杀动销率
+    description: 秒杀动销率 = 已售数量 / 活动库存，按活动开始时间统计
+    sql_expression: "SUM(fact_seckill_event.sold_count) / NULLIF(SUM(fact_seckill_event.stock), 0)"
+    source_table: fact_seckill_event
+    default_time_column: start_time
+    dimensions: [date, month, category, brand, product]
+    owner: operations
+    access_roles: [admin, operations, analyst]
+    status: approved
+    version: 1
