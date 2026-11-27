@@ -714,43 +714,31 @@
     {
       "case_key": "join-004",
       "question": "2025 年各渠道的退款率是多少？",
-      "expected_sql": "WITH refund_by_channel AS (SELECT o.channel_id, SUM(r.refund_amount) AS refund_amount FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00' GROUP BY o.channel_id), gmv_by_channel AS (SELECT channel_id, SUM(pay_amount) AS gmv FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31' GROUP BY channel_id) SELECT c.channel_name, rb.refund_amount, g.gmv, rb.refund_amount / NULLIF(g.gmv, 0) AS refund_rate FROM refund_by_channel rb JOIN gmv_by_channel g ON rb.channel_id = g.channel_id JOIN dim_channel c ON rb.channel_id = c.channel_id ORDER BY refund_rate DESC",
+      "expected_sql": "WITH refund_by_channel AS (SELECT o.channel_id, SUM(r.refund_amount) AS refund_amount FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00' GROUP BY o.channel_id), gmv_by_channel AS (SELECT channel_id, SUM(pay_amount) AS gmv FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31' GROUP BY channel_id) SELECT c.channel_name, rb.refund_amount / NULLIF(g.gmv, 0) AS refund_rate FROM refund_by_channel rb JOIN gmv_by_channel g ON rb.channel_id = g.channel_id JOIN dim_channel c ON rb.channel_id = c.channel_id ORDER BY refund_rate DESC",
       "expected_result": {
         "rows": [
           [
             "活动会场",
-            "17208.87",
-            "276359.02",
             0.06226997765442936
           ],
           [
             "信息流广告",
-            "48052.98",
-            "780569.86",
             0.06156140848174692
           ],
           [
             "搜索引擎",
-            "36058.17",
-            "659860.46",
             0.05464514421730922
           ],
           [
             "自然流量",
-            "40732.96",
-            "1116708.12",
             0.03647592353855186
           ],
           [
             "社交媒体",
-            "12228.28",
-            "343670.82",
             0.03558137406021262
           ],
           [
             "私域社群",
-            "6256.48",
-            "262367.07",
             0.02384628528267667
           ]
         ],

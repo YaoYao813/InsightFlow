@@ -13,6 +13,7 @@ from app.data.build_warehouse import build_warehouse
 from app.db.init import seed
 from app.db.models import Base
 from app.db.session import dispose_engine, get_engine
+from app.semantic.catalog import SemanticCatalog
 from app.semantic.loader import load_validated_bundle, sync_bundle
 from app.semantic.models import SemanticBundle
 from app.sql.executor import ReadOnlyExecutor
@@ -42,6 +43,11 @@ def semantic_bundle() -> SemanticBundle:
 
 
 @pytest.fixture(scope="session")
+def catalog(semantic_bundle: SemanticBundle) -> SemanticCatalog:
+    return SemanticCatalog(semantic_bundle)
+
+
+@pytest.fixture(scope="session")
 def guard_policy(semantic_bundle: SemanticBundle) -> GuardPolicy:
     return build_guard_policy(semantic_bundle.warehouse, max_rows=1000)
 
@@ -61,6 +67,7 @@ def app_settings(tmp_path: Path, warehouse_path: Path) -> Settings:
         eval_suite_dir=SUITE_DIR,
         llm_api_key="",
         app_env="test",
+        jwt_secret="test-jwt-secret-that-is-long-enough-for-hs256",
     )
 
 
@@ -85,24 +92,56 @@ async def session(session_factory: async_sessionmaker[AsyncSession]):  # noqa: A
         yield database_session
 
 
+DEMO_PASSWORD = "test-password"
+
+
+@pytest.fixture(scope="session")
+def demo_password() -> str:
+    return DEMO_PASSWORD
+
+
 @pytest.fixture
 async def seeded_session(
     session: AsyncSession,
     semantic_bundle: SemanticBundle,
 ) -> AsyncSession:
-    await seed(session)
+    await seed(session, demo_password=DEMO_PASSWORD)
     await sync_bundle(session, semantic_bundle)
     await session.commit()
     return session
 
 
 @pytest.fixture
-async def api_client(app_settings: Settings, metadata_engine):  # noqa: ANN001, ANN201
+async def api_client_factory(app_settings: Settings, metadata_engine):  # noqa: ANN001, ANN201
     import httpx
 
     from app.main import create_app
 
-    application = create_app(app_settings)
-    transport = httpx.ASGITransport(app=application)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        yield client
+    clients: list[httpx.AsyncClient] = []
+
+    async def factory(llm_client=None):  # noqa: ANN001, ANN202
+        application = create_app(app_settings, llm_client=llm_client)
+        transport = httpx.ASGITransport(app=application)
+        client = httpx.AsyncClient(transport=transport, base_url="http://test")
+        clients.append(client)
+        return client
+
+    yield factory
+    for client in clients:
+        await client.aclose()
+
+
+@pytest.fixture
+async def api_client(api_client_factory):  # noqa: ANN001, ANN201
+    return await api_client_factory()
+
+
+@pytest.fixture
+async def auth_headers(api_client, seeded_session: AsyncSession) -> dict[str, str]:
+    response = await api_client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "password": DEMO_PASSWORD},
+    )
+    assert response.status_code == 200, response.text
+    token = response.json()["data"]["access_token"]
+    return {"Authorization": f"Bearer {token}"}

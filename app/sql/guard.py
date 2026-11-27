@@ -96,29 +96,37 @@ def _is_system_table(table: exp.Table) -> bool:
 
 def _collect_tables(
     expression: exp.Expression, policy: GuardPolicy
-) -> tuple[list[str], dict[str, str]]:
-    """Return validated real table names and alias->table mapping."""
+) -> tuple[list[str], dict[str, set[str]]]:
+    """Return validated real table names and alias->candidates mapping.
+
+    Aliases are scope-local in SQL, but this guard inspects one flat AST. If the
+    same alias appears in a CTE and in the outer query, keep all candidates and
+    let the column check skip ambiguous aliases instead of rejecting valid SQL.
+    """
     allowed = _normalized_set(policy.allowed_tables)
     cte_names = _collect_cte_names(expression)
     tables: list[str] = []
-    alias_map: dict[str, str] = {}
+    alias_map: dict[str, set[str]] = {}
+
+    def _remember(alias: str, real: str) -> None:
+        alias_map.setdefault(alias, set()).add(real)
 
     for table in expression.find_all(exp.Table):
         name = table.name
         if not name:
             raise SqlGuardError("table name could not be determined")
         lower_name = name.lower()
+        alias = table.alias_or_name.lower() if table.alias_or_name else lower_name
         if lower_name in cte_names and not table.db:
             # CTE reference, not a physical table.
-            if table.alias_or_name:
-                alias_map[table.alias_or_name.lower()] = lower_name
+            _remember(alias, lower_name)
             continue
         if _is_system_table(table):
             raise SqlGuardError(f"system table '{name}' is not allowed")
         if lower_name not in allowed:
             raise SqlGuardError(f"table '{name}' is not allowed")
         tables.append(lower_name)
-        alias_map[table.alias_or_name.lower()] = lower_name
+        _remember(alias, lower_name)
 
     return sorted(set(tables)), alias_map
 
@@ -147,7 +155,7 @@ def _check_columns(
     expression: exp.Expression,
     policy: GuardPolicy,
     tables: list[str],
-    alias_map: dict[str, str],
+    alias_map: dict[str, set[str]],
 ) -> None:
     if policy.allowed_columns is None:
         return
@@ -177,9 +185,14 @@ def _check_columns(
         column_name = column.name.lower()
         qualifier = (column.table or "").lower()
         if qualifier:
-            real_table = alias_map.get(qualifier, qualifier)
-            table_columns = allowed_columns.get(real_table)
-            if table_columns is not None and column_name not in table_columns:
+            candidates = alias_map.get(qualifier, {qualifier})
+            known = {table for table in candidates if table in allowed_columns}
+            # Ambiguous across scopes (e.g. CTE alias reused inside a CTE):
+            # let the database resolve it; tables are still whitelisted.
+            if len(candidates) > 1 or not known:
+                continue
+            real_table = next(iter(known))
+            if column_name not in allowed_columns[real_table]:
                 raise SqlGuardError(f"column '{column.table}.{column.name}' is not allowed")
             continue
         if column_name in allowed_unqualified:

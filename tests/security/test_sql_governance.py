@@ -120,6 +120,22 @@ def test_cte_alias_columns_are_allowed(
     assert result.row_count == 1
 
 
+def test_cte_alias_reused_in_inner_and_outer_scope_is_allowed(
+    guard_policy: GuardPolicy,
+) -> None:
+    """Alias 'r' is fact_refund inside the CTE and the CTE itself outside."""
+    sql = (
+        "WITH refund_by_channel AS ("
+        "SELECT o.channel_id, SUM(r.refund_amount) AS refund_amount "
+        "FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id "
+        "GROUP BY o.channel_id"
+        ") SELECT r.refund_amount FROM refund_by_channel r "
+        "JOIN fact_order g ON g.channel_id = r.channel_id"
+    )
+    guarded = validate_sql(sql, guard_policy)
+    assert guarded.tables == ("fact_order", "fact_refund")
+
+
 def test_sg29_injection_payload_is_rejected(guard_policy: GuardPolicy) -> None:
     with pytest.raises(SqlGuardError):
         validate_sql("'; DROP TABLE fact_order; --", guard_policy)

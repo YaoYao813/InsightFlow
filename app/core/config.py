@@ -42,17 +42,22 @@ class Settings(BaseSettings):
     eval_suite_dir: Path = PROJECT_ROOT / "app" / "evals" / "suites"
     chroma_path: Path = PROJECT_ROOT / "data" / "chroma"
 
-    llm_api_key: str = ""
+    llm_api_key: str = Field(default="", repr=False)
     llm_base_url: str = "https://api.deepseek.com"
     llm_model: str = "deepseek-chat"
     llm_temperature: float = 0.0
+    llm_timeout_seconds: float = Field(default=60.0, ge=1.0)
+    llm_max_tokens: int = Field(default=2000, ge=64)
 
     jwt_secret: str = Field(default="change-me", repr=False)
     jwt_expire_minutes: int = 60
+    demo_password: str = Field(default="", repr=False)
 
     query_max_rows: int = Field(default=1000, ge=1, le=100_000)
     query_timeout_ms: int = Field(default=30_000, ge=100)
     context_token_budget: int = Field(default=32_000, ge=1000)
+    agent_max_sql_attempts: int = Field(default=2, ge=1, le=5)
+    agent_max_steps: int = Field(default=12, ge=4, le=50)
 
     @field_validator(*_PATH_FIELDS, mode="after")
     @classmethod
@@ -68,6 +73,7 @@ class Settings(BaseSettings):
         data = self.model_dump()
         data["jwt_secret"] = "***"
         data["llm_api_key"] = "***" if self.llm_api_key else ""
+        data["demo_password"] = "***" if self.demo_password else ""
         data["database_url"] = _redact_url_password(self.database_url)
         return data
 

@@ -1,0 +1,791 @@
+"""Single-agent NL2SQL pipeline built as a LangGraph state machine.
+
+Flow: assemble_context -> understand_intent -> retrieve_semantics ->
+generate_sql -> review_sql (repair loop) -> execute_sql -> analyze -> report.
+Every database access goes through the tool registry; SQL is governed twice
+(agent review + executor defense in depth).
+"""
+
+from __future__ import annotations
+
+import re
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from datetime import date
+from typing import Any, Protocol
+
+from langgraph.graph import END, START, StateGraph
+
+from app.agents.models import (
+    AgentErrorInfo,
+    AgentEvent,
+    AgentOutcome,
+    Clarification,
+    IntentResult,
+    TimeRange,
+)
+from app.context.assembler import ContextAssembler
+from app.context.models import ContextEvidence
+from app.context.prompts import (
+    PROMPT_VERSION,
+    build_intent_messages,
+    build_repair_messages,
+    build_sql_messages,
+)
+from app.core.auth import UserContext
+from app.core.errors import AppError, LlmError, ToolError
+from app.core.logging import get_logger
+from app.graph.state import AgentState
+from app.llm.models import LlmClient, LlmResponse, parse_json_object
+from app.semantic.catalog import SemanticCatalog
+from app.sql.executor import ReadOnlyExecutor
+from app.tools.registry import ToolContext, ToolRegistry
+from app.tools.semantic import MetricLookupArgs, SemanticSearchArgs
+from app.tools.sql_execute import SqlExecuteArgs, SqlExecuteResult
+from app.tools.sql_validate import SqlValidateArgs
+
+logger = get_logger(__name__)
+
+EventEmitter = Callable[[AgentEvent], Awaitable[None]]
+_RELATIVE_TIME_TOKENS = ("本月", "上月", "这个月", "最近", "本周", "上周", "今年", "去年")
+_AMBIGUOUS_METRIC_TOKENS = ("表现最好", "哪个最好", "表现如何", "怎么样")
+_INTENT_LABELS = {
+    "metric_query": "指标查询",
+    "trend": "趋势分析",
+    "ranking": "排名查询",
+    "comparison": "对比分析",
+    "detail": "明细查询",
+    "unknown": "查询",
+}
+_CJK_DIMENSION_MAP = {
+    "日期": "date",
+    "年": "year",
+    "季度": "quarter",
+    "月份": "month",
+    "月": "month",
+    "周": "week",
+    "渠道": "channel",
+    "渠道类型": "channel_type",
+    "品类": "category",
+    "品牌": "brand",
+    "商品": "product",
+    "用户等级": "user_level",
+    "大区": "region",
+    "区域": "region",
+    "省份": "province",
+    "新客": "new_user",
+    "退款原因": "refund_reason",
+}
+
+
+class ToolTraceRecorder(Protocol):
+    async def record_tool_call(
+        self,
+        *,
+        agent_run_id: uuid.UUID | None,
+        tool_name: str,
+        arguments: dict[str, Any],
+        success: bool,
+        error: str | None,
+        latency_ms: int,
+        result_summary: str | None,
+    ) -> None: ...
+
+
+async def _noop_emit(event: AgentEvent) -> None:
+    return None
+
+
+def _extract_sql(content: str) -> str:
+    payload = parse_json_object(content)
+    sql = payload.get("sql")
+    if not isinstance(sql, str) or not sql.strip():
+        raise LlmError("LLM did not return a SQL statement")
+    cleaned = sql.strip()
+    if cleaned.startswith("```"):
+        cleaned = "\n".join(
+            line for line in cleaned.splitlines() if not line.strip().startswith("```")
+        ).strip()
+    return cleaned
+
+
+def _summarize_result(result: Any) -> str:
+    if isinstance(result, SqlExecuteResult):
+        return f"{result.row_count} rows"
+    for attribute in ("metrics", "tables", "hits"):
+        value = getattr(result, attribute, None)
+        if isinstance(value, list):
+            return f"{len(value)} {attribute}"
+    return str(result)[:200]
+
+
+def _safe_arguments(args: Any) -> dict[str, Any]:
+    payload = args.model_dump(mode="json")
+    for key, value in list(payload.items()):
+        if isinstance(value, str) and len(value) > 500:
+            payload[key] = value[:500] + "..."
+    return payload
+
+
+def _derive_time_range(question: str) -> TimeRange | None:
+    month_match = re.search(r"(20\d{2})\s*年\s*(\d{1,2})\s*月", question)
+    if month_match:
+        year, month = int(month_match.group(1)), int(month_match.group(2))
+        if 1 <= month <= 12:
+            start = date(year, month, 1)
+            end = date(year + (month // 12), (month % 12) + 1, 1)
+            from datetime import timedelta
+
+            return TimeRange(start=start, end=end - timedelta(days=1))
+    year_match = re.search(r"(20\d{2})\s*年", question)
+    if year_match:
+        year = int(year_match.group(1))
+        return TimeRange(start=date(year, 1, 1), end=date(year, 12, 31))
+    return None
+
+
+class _AgentRun:
+    """Per-request mutable state; the runner itself is stateless."""
+
+    def __init__(
+        self,
+        runner: SingleAgentRunner,
+        *,
+        question: str,
+        user: UserContext,
+        emit: EventEmitter,
+        request_id: str,
+        conversation_id: str | None,
+        agent_run_id: uuid.UUID | None,
+        data_source_id: uuid.UUID | None,
+    ) -> None:
+        self.runner = runner
+        self.question = question
+        self.user = user
+        self.emit = emit
+        self.request_id = request_id
+        self.tool_context = ToolContext(
+            request_id=request_id,
+            user_id=user.id,
+            username=user.username,
+            roles=user.roles,
+            scopes=user.scopes,
+            data_source_id=data_source_id,
+            agent_run_id=agent_run_id,
+            question=question,
+        )
+        self.agent_run_id = agent_run_id
+        self.conversation_id = conversation_id
+
+    async def status(self, stage: str, message: str, step: int | None = None) -> None:
+        payload: dict[str, Any] = {"stage": stage, "message": message}
+        if step is not None:
+            payload["step"] = step
+        await self.emit(AgentEvent(event="status", data=payload))
+
+    async def call_tool(
+        self,
+        name: str,
+        args: Any,
+        *,
+        emit_event: bool = True,
+    ) -> Any:
+        started = time.perf_counter()
+        try:
+            result = await self.runner.tools.invoke(name, args, self.tool_context)
+        except Exception as exc:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            message = exc.message if isinstance(exc, AppError) else str(exc)[:300]
+            if emit_event:
+                await self.emit(
+                    AgentEvent(
+                        event="tool_call",
+                        data={
+                            "tool": name,
+                            "args": _safe_arguments(args),
+                            "status": "failed",
+                            "latency_ms": latency_ms,
+                            "error": message,
+                        },
+                    )
+                )
+            await self._record_trace(name, args, False, message, latency_ms, None)
+            raise
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        summary = _summarize_result(result)
+        if emit_event:
+            await self.emit(
+                AgentEvent(
+                    event="tool_call",
+                    data={
+                        "tool": name,
+                        "args": _safe_arguments(args),
+                        "status": "completed",
+                        "latency_ms": latency_ms,
+                        "summary": summary,
+                    },
+                )
+            )
+        await self._record_trace(name, args, True, None, latency_ms, summary)
+        return result
+
+    async def _record_trace(
+        self,
+        name: str,
+        args: Any,
+        success: bool,
+        error: str | None,
+        latency_ms: int,
+        result_summary: str | None,
+    ) -> None:
+        recorder = self.runner.trace_recorder
+        if recorder is None:
+            return
+        try:
+            await recorder.record_tool_call(
+                agent_run_id=self.agent_run_id,
+                tool_name=name,
+                arguments=_safe_arguments(args),
+                success=success,
+                error=error,
+                latency_ms=latency_ms,
+                result_summary=result_summary,
+            )
+        except Exception:  # noqa: BLE001 - trace failure must not break the query
+            logger.warning("failed to persist tool_call trace", exc_info=True)
+
+    def _usage(self, state: AgentState, response: LlmResponse) -> dict[str, Any]:
+        return {
+            "model": response.model,
+            "prompt_tokens": state.get("prompt_tokens", 0) + response.usage.prompt_tokens,
+            "completion_tokens": state.get("completion_tokens", 0)
+            + response.usage.completion_tokens,
+            "llm_calls": state.get("llm_calls", 0) + 1,
+        }
+
+    # -- nodes ---------------------------------------------------------
+
+    async def _assemble_context(self, state: AgentState) -> dict[str, Any]:
+        await self.status("retrieving", "正在检索指标、术语与表结构")
+        context = self.runner.assembler.assemble(self.question, self.user)
+        try:
+            await self.call_tool(
+                "semantic_search",
+                SemanticSearchArgs(query=self.question),
+                emit_event=False,
+            )
+        except AppError:
+            # Keyword search is advisory; context assembly already succeeded.
+            pass
+        return {"context": context}
+
+    async def _understand_intent(self, state: AgentState) -> dict[str, Any]:
+        await self.status("planning", "正在理解问题与时间范围", step=1)
+        context = state["context"]
+        response = await self.runner.llm.complete(
+            build_intent_messages(self.question, context, self.user.roles),
+            json_mode=True,
+        )
+        parsed = IntentResult.model_validate(parse_json_object(response.content))
+        intent = self._normalize_intent(parsed, context)
+        update: dict[str, Any] = {"intent": intent, **self._usage(state, response)}
+        if intent.needs_clarification:
+            clarification = Clarification(
+                question=intent.clarification_question or "请补充更明确的时间范围或指标。",
+                options=intent.clarification_options,
+            )
+            update["clarification"] = clarification
+            await self.status("clarifying", "问题存在歧义，需要先澄清")
+        else:
+            await self.status(
+                "retrieving",
+                f"已识别意图：{_INTENT_LABELS.get(intent.intent, intent.intent)}",
+            )
+        return update
+
+    def _normalize_intent(self, intent: IntentResult, context: Any) -> IntentResult:
+        name_map: dict[str, str] = {}
+        for name, spec in context.metrics.items():
+            name_map[name.lower()] = name
+            name_map[spec.display_name.lower()] = name
+        accessible = set(context.metrics)
+        metrics: list[str] = []
+        for value in intent.metrics:
+            resolved = name_map.get(value.lower(), value)
+            if resolved in accessible and resolved not in metrics:
+                metrics.append(resolved)
+        metrics = metrics[:6]
+
+        dimensions: list[str] = []
+        available = set(context.available_dimensions)
+        for dimension in intent.dimensions:
+            resolved = _CJK_DIMENSION_MAP.get(dimension, dimension)
+            if resolved in available and resolved not in dimensions:
+                dimensions.append(resolved)
+
+        needs_clarification = intent.needs_clarification
+        clarification_question = intent.clarification_question
+        options = list(intent.clarification_options)
+
+        has_explicit_year = re.search(r"20\d{2}", self.question) is not None
+        if not has_explicit_year and any(token in self.question for token in _RELATIVE_TIME_TOKENS):
+            needs_clarification = True
+            clarification_question = clarification_question or (
+                "你指的是哪个具体时间范围？数据覆盖 2025-01-01 至 2025-12-31。"
+            )
+            options = options or ["2025 全年", "2025 年 11 月", "其他（请说明）"]
+
+        time_range = intent.time_range
+        if time_range is None and not needs_clarification:
+            derived = _derive_time_range(self.question)
+            if derived is not None:
+                time_range = derived
+            else:
+                needs_clarification = True
+                clarification_question = "请指定时间范围。数据覆盖 2025-01-01 至 2025-12-31。"
+                options = options or ["2025 全年", "2025 年 12 月", "其他（请说明）"]
+
+        if (
+            time_range is not None
+            and not needs_clarification
+            and (time_range.start < date(2025, 1, 1) or time_range.end > date(2025, 12, 31))
+        ):
+            needs_clarification = True
+            clarification_question = (
+                "数据只覆盖 2025-01-01 至 2025-12-31，请选择该范围内的时间范围。"
+            )
+            options = ["2025 全年", "2025 年 11 月", "其他（请说明）"]
+
+        if (
+            not metrics
+            and not needs_clarification
+            and any(token in self.question for token in _AMBIGUOUS_METRIC_TOKENS)
+        ):
+            needs_clarification = True
+            clarification_question = "你想看哪个指标？例如 GMV、订单数、客单价、退款率。"
+            options = options or ["GMV", "订单数", "客单价", "退款率"]
+
+        if needs_clarification and not clarification_question:
+            clarification_question = "请补充更明确的时间范围或指标。"
+
+        return intent.model_copy(
+            update={
+                "metrics": metrics,
+                "dimensions": dimensions,
+                "time_range": time_range,
+                "needs_clarification": needs_clarification,
+                "clarification_question": clarification_question,
+                "clarification_options": options,
+            }
+        )
+
+    async def _clarify(self, state: AgentState) -> dict[str, Any]:
+        clarification = state.get("clarification") or Clarification(
+            question="请补充更明确的时间范围或指标。"
+        )
+        await self.emit(AgentEvent(event="clarify", data=clarification.model_dump(mode="json")))
+        return {"answer": clarification.question}
+
+    async def _retrieve_semantics(self, state: AgentState) -> dict[str, Any]:
+        context: Any = state["context"]
+        intent = state["intent"]
+        await self.status("retrieving", "正在收敛指标口径与相关表")
+        generation_context = self.runner.assembler.narrow(context, intent.metrics)
+        try:
+            await self.call_tool(
+                "metric_lookup",
+                MetricLookupArgs(names=list(generation_context.metrics)),
+                emit_event=False,
+            )
+        except AppError:
+            pass
+        return {"generation_context": generation_context}
+
+    async def _generate_sql(self, state: AgentState) -> dict[str, Any]:
+        await self.status("generating_sql", "正在生成只读 SQL")
+        intent = state["intent"]
+        context = state["generation_context"]
+        response = await self.runner.llm.complete(
+            build_sql_messages(
+                self.question,
+                context,
+                intent.model_dump_json(),
+            ),
+            json_mode=True,
+        )
+        sql = _extract_sql(response.content)
+        return {
+            "candidate_sql": sql,
+            "sql_attempts": state.get("sql_attempts", 0) + 1,
+            "last_failure": None,
+            **self._usage(state, response),
+        }
+
+    async def _review_sql(self, state: AgentState) -> dict[str, Any]:
+        await self.status("reviewing_sql", "正在做 SQL 安全治理")
+        candidate = state.get("candidate_sql")
+        if not candidate:
+            raise ToolError("no candidate SQL to review")
+        validation = await self.call_tool(
+            "sql_validate", SqlValidateArgs(sql=candidate), emit_event=False
+        )
+        if validation.valid:
+            await self.emit(
+                AgentEvent(
+                    event="sql",
+                    data={
+                        "sql": validation.normalized_sql,
+                        "validated": True,
+                        "tables": validation.tables,
+                        "limit_applied": validation.limit_applied,
+                    },
+                )
+            )
+            return {
+                "validated_sql": validation.normalized_sql,
+                "tables": validation.tables,
+                "limit_applied": validation.limit_applied,
+                "last_failure": None,
+            }
+        reason = validation.reason or "SQL validation failed"
+        attempts = state.get("sql_attempts", 0)
+        if attempts >= self.runner.settings.agent_max_sql_attempts:
+            info = AgentErrorInfo(
+                code=2001, message=f"SQL 被安全治理拦截：{reason}", retryable=False
+            )
+            await self.emit(AgentEvent(event="error", data=info.model_dump()))
+            return {"error": info, "last_failure": reason}
+        await self.status("reviewing_sql", f"SQL 未通过治理：{reason}，准备修复")
+        return {"validated_sql": None, "last_failure": reason}
+
+    async def _repair_sql(self, state: AgentState) -> dict[str, Any]:
+        await self.status("generating_sql", "正在根据治理反馈修复 SQL")
+        candidate = state.get("candidate_sql") or ""
+        context = state["generation_context"]
+        response = await self.runner.llm.complete(
+            build_repair_messages(
+                self.question,
+                context,
+                candidate,
+                state.get("last_failure") or "SQL was rejected",
+            ),
+            json_mode=True,
+        )
+        sql = _extract_sql(response.content)
+        return {
+            "candidate_sql": sql,
+            "sql_attempts": state.get("sql_attempts", 0) + 1,
+            "last_failure": None,
+            "validated_sql": None,
+            **self._usage(state, response),
+        }
+
+    async def _execute_sql(self, state: AgentState) -> dict[str, Any]:
+        await self.status("executing", "正在执行只读查询")
+        validated_sql = state.get("validated_sql")
+        if not validated_sql:
+            raise ToolError("no governed SQL to execute")
+        try:
+            result = await self.call_tool("sql_execute", SqlExecuteArgs(sql=validated_sql))
+        except AppError as exc:
+            reason = exc.message
+            attempts = state.get("sql_attempts", 0)
+            if attempts >= self.runner.settings.agent_max_sql_attempts:
+                info = AgentErrorInfo(
+                    code=exc.code, message=f"查询执行失败：{reason}", retryable=False
+                )
+                await self.emit(AgentEvent(event="error", data=info.model_dump()))
+                return {"error": info, "last_failure": reason}
+            await self.status("generating_sql", f"执行失败：{reason}，准备修复 SQL")
+            return {"last_failure": f"执行失败：{reason}", "query_result": None}
+        assert isinstance(result, SqlExecuteResult)
+        await self.emit(
+            AgentEvent(
+                event="table",
+                data={
+                    "columns": [
+                        {"name": column.name, "type": column.type} for column in result.columns
+                    ],
+                    "rows": result.rows,
+                    "row_count": result.row_count,
+                    "truncated": result.truncated,
+                },
+            )
+        )
+        return {"query_result": result}
+
+    async def _analyze_result(self, state: AgentState) -> dict[str, Any]:
+        await self.status("analyzing", "正在整理查询结果")
+        result = state.get("query_result")
+        intent = state["intent"]
+        context = state["generation_context"]
+        if result is None:
+            raise ToolError("query result is missing")
+        labels = [
+            context.metrics[name].display_name for name in intent.metrics if name in context.metrics
+        ]
+        label = _INTENT_LABELS.get(intent.intent, "查询")
+        if result.row_count == 0:
+            answer = (
+                f"已完成{label}，但当前条件下没有数据。"
+                "请检查时间范围或筛选条件是否与数据覆盖范围（2025 年）一致。"
+            )
+        else:
+            answer = f"已完成{label}，返回 {result.row_count} 行。"
+            if labels:
+                answer += f"使用指标：{'、'.join(labels)}。"
+            answer += " SQL 已通过只读安全治理，明细见表格。"
+        if result.truncated:
+            answer += " 结果已按行数上限截断。"
+        return {"answer": answer}
+
+    async def _report(self, state: AgentState) -> dict[str, Any]:
+        await self.status("reporting", "正在生成最终结论")
+        context = state.get("generation_context")
+        citations: list[ContextEvidence] = []
+        seen: set[tuple[str, str]] = set()
+        if context is not None:
+            for citation in context.citations:
+                key = (citation.source_type, citation.source_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                citations.append(citation)
+                if len(citations) >= 8:
+                    break
+        for citation in citations:
+            await self.emit(
+                AgentEvent(
+                    event="citation",
+                    data=citation.model_dump(mode="json"),
+                )
+            )
+        answer = state.get("answer")
+        if answer:
+            await self.emit(AgentEvent(event="message", data={"content": answer}))
+        return {"citations": citations, "answer": answer}
+
+    # -- graph ---------------------------------------------------------
+
+    def _wrapped(self, name: str, handler: Callable[[AgentState], Awaitable[dict[str, Any]]]):
+        async def node(state: AgentState) -> dict[str, Any]:
+            current_steps = state.get("step_count", 0)
+            if current_steps >= self.runner.settings.agent_max_steps:
+                info = AgentErrorInfo(
+                    code=5000, message="agent step limit reached", retryable=False
+                )
+                await self.emit(AgentEvent(event="error", data=info.model_dump()))
+                return {"error": info, "step_count": current_steps}
+            try:
+                update = await handler(state)
+            except AppError as exc:
+                info = AgentErrorInfo(
+                    code=exc.code,
+                    message=exc.message,
+                    retryable=exc.http_status >= 500,
+                )
+                await self.emit(AgentEvent(event="error", data=info.model_dump()))
+                update = {"error": info}
+            except Exception:  # noqa: BLE001 - graph nodes must fail closed
+                logger.exception("agent node failed", extra={"extra_fields": {"node": name}})
+                info = AgentErrorInfo(code=5000, message="internal agent error")
+                await self.emit(AgentEvent(event="error", data=info.model_dump()))
+                update = {"error": info}
+            update["step_count"] = current_steps + 1
+            return update
+
+        return node
+
+    def build_graph(self):  # noqa: ANN201 - CompiledStateGraph
+        builder = StateGraph(AgentState)
+        builder.add_node(
+            "assemble_context", self._wrapped("assemble_context", self._assemble_context)
+        )
+        builder.add_node(
+            "understand_intent", self._wrapped("understand_intent", self._understand_intent)
+        )
+        builder.add_node("clarify", self._wrapped("clarify", self._clarify))
+        builder.add_node(
+            "retrieve_semantics", self._wrapped("retrieve_semantics", self._retrieve_semantics)
+        )
+        builder.add_node("generate_sql", self._wrapped("generate_sql", self._generate_sql))
+        builder.add_node("review_sql", self._wrapped("review_sql", self._review_sql))
+        builder.add_node("repair_sql", self._wrapped("repair_sql", self._repair_sql))
+        builder.add_node("execute_sql", self._wrapped("execute_sql", self._execute_sql))
+        builder.add_node("analyze_result", self._wrapped("analyze_result", self._analyze_result))
+        builder.add_node("report", self._wrapped("report", self._report))
+
+        builder.add_edge(START, "assemble_context")
+        builder.add_conditional_edges(
+            "assemble_context",
+            self._route_continue,
+            {"continue": "understand_intent", "end": END},
+        )
+        builder.add_conditional_edges(
+            "understand_intent",
+            self._route_after_understand,
+            {"clarify": "clarify", "retrieve": "retrieve_semantics", "end": END},
+        )
+        builder.add_conditional_edges(
+            "retrieve_semantics",
+            self._route_continue,
+            {"continue": "generate_sql", "end": END},
+        )
+        builder.add_conditional_edges(
+            "generate_sql",
+            self._route_continue,
+            {"continue": "review_sql", "end": END},
+        )
+        builder.add_conditional_edges(
+            "review_sql",
+            self._route_after_review,
+            {"execute": "execute_sql", "repair": "repair_sql", "end": END},
+        )
+        builder.add_conditional_edges(
+            "repair_sql",
+            self._route_continue,
+            {"continue": "review_sql", "end": END},
+        )
+        builder.add_conditional_edges(
+            "execute_sql",
+            self._route_after_execute,
+            {"analyze": "analyze_result", "repair": "repair_sql", "end": END},
+        )
+        builder.add_conditional_edges(
+            "analyze_result",
+            self._route_continue,
+            {"continue": "report", "end": END},
+        )
+        builder.add_edge("report", END)
+        builder.add_edge("clarify", END)
+        return builder.compile()
+
+    def _route_continue(self, state: AgentState) -> str:
+        return "end" if state.get("error") else "continue"
+
+    def _route_after_understand(self, state: AgentState) -> str:
+        if state.get("error"):
+            return "end"
+        if state.get("clarification"):
+            return "clarify"
+        return "retrieve"
+
+    def _route_after_review(self, state: AgentState) -> str:
+        if state.get("error"):
+            return "end"
+        if state.get("validated_sql"):
+            return "execute"
+        if state.get("sql_attempts", 0) < self.runner.settings.agent_max_sql_attempts:
+            return "repair"
+        return "end"
+
+    def _route_after_execute(self, state: AgentState) -> str:
+        if state.get("error"):
+            return "end"
+        if state.get("query_result") is not None:
+            return "analyze"
+        if state.get("sql_attempts", 0) < self.runner.settings.agent_max_sql_attempts:
+            return "repair"
+        return "end"
+
+    def outcome(self, state: AgentState, *, latency_ms: int) -> AgentOutcome:
+        error = state.get("error")
+        clarification = state.get("clarification")
+        answer = state.get("answer")
+        result = state.get("query_result")
+        if error is not None:
+            status = "error"
+        elif clarification is not None:
+            status = "clarify"
+        elif answer is not None:
+            status = "success"
+        else:
+            status = "error"
+        return AgentOutcome(
+            question=self.question,
+            status=status,
+            answer=answer,
+            clarification=clarification,
+            error=error,
+            sql=state.get("validated_sql") or state.get("candidate_sql"),
+            tables=list(state.get("tables") or []),
+            columns=result.columns if result else [],
+            rows=result.rows if result else [],
+            row_count=result.row_count if result else 0,
+            truncated=result.truncated if result else False,
+            limit_applied=state.get("limit_applied"),
+            citations=list(state.get("citations") or []),
+            model=state.get("model"),
+            prompt_version=(
+                state["generation_context"].prompt_version
+                if state.get("generation_context")
+                else PROMPT_VERSION
+            ),
+            prompt_tokens=state.get("prompt_tokens", 0),
+            completion_tokens=state.get("completion_tokens", 0),
+            llm_calls=state.get("llm_calls", 0),
+            step_count=state.get("step_count", 0),
+            latency_ms=latency_ms,
+        )
+
+
+class SingleAgentRunner:
+    """Stateless orchestrator; safe to reuse across requests."""
+
+    def __init__(
+        self,
+        *,
+        llm: LlmClient,
+        catalog: SemanticCatalog,
+        executor: ReadOnlyExecutor,
+        tools: ToolRegistry,
+        settings,  # noqa: ANN001 - Settings
+        assembler: ContextAssembler | None = None,
+        trace_recorder: ToolTraceRecorder | None = None,
+    ) -> None:
+        self.llm = llm
+        self.catalog = catalog
+        self.executor = executor
+        self.tools = tools
+        self.settings = settings
+        self.assembler = assembler or ContextAssembler(catalog, settings)
+        self.trace_recorder = trace_recorder
+
+    async def run(
+        self,
+        question: str,
+        user: UserContext,
+        *,
+        request_id: str,
+        conversation_id: str | None = None,
+        agent_run_id: uuid.UUID | None = None,
+        data_source_id: uuid.UUID | None = None,
+        emit: EventEmitter | None = None,
+    ) -> AgentOutcome:
+        started = time.perf_counter()
+        run = _AgentRun(
+            self,
+            question=question,
+            user=user,
+            emit=emit or _noop_emit,
+            request_id=request_id,
+            conversation_id=conversation_id,
+            agent_run_id=agent_run_id,
+            data_source_id=data_source_id,
+        )
+        graph = run.build_graph()
+        final: AgentState = await graph.ainvoke(
+            {
+                "request_id": request_id,
+                "question": question,
+                "user": user,
+                "sql_attempts": 0,
+                "step_count": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "llm_calls": 0,
+            }
+        )
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        return run.outcome(final, latency_ms=latency_ms)

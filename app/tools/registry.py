@@ -7,6 +7,7 @@ from typing import Any, Protocol
 
 from pydantic import Field
 
+from app.core.auth import has_scope
 from app.core.errors import PermissionDeniedError, ToolError
 from app.core.schemas import BaseSchema
 
@@ -36,19 +37,6 @@ class Tool(Protocol):
     spec: ToolSpec
 
     async def run(self, args: BaseSchema, context: ToolContext) -> Any: ...
-
-
-def has_scope(granted: list[str], required: list[str]) -> bool:
-    """Scope matching with wildcard support (`*`, `admin:*`)."""
-    if not required:
-        return True
-    for scope in granted:
-        for need in required:
-            if scope == "*" or scope == need:
-                return True
-            if scope.endswith(":*") and need.startswith(scope[:-1]):
-                return True
-    return False
 
 
 class ToolRegistry:

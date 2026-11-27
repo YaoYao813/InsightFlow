@@ -12,7 +12,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.routes import chat, health, metrics
+from app.agents.factory import build_agent_runner
+from app.api.routes import auth, chat, health, metrics
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.logging import (
@@ -23,7 +24,11 @@ from app.core.logging import (
     setup_logging,
 )
 from app.core.schemas import ApiResponse
-from app.db.session import dispose_engine
+from app.db.repositories.conversations import ConversationRepository
+from app.db.repositories.traces import TraceRepository
+from app.db.session import dispose_engine, get_sessionmaker
+from app.llm.factory import build_llm_client
+from app.llm.models import LlmClient
 
 logger = get_logger(__name__)
 
@@ -55,8 +60,12 @@ def _envelope(
     ).model_dump(mode="json")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """Application factory (tests inject their own Settings)."""
+def create_app(
+    settings: Settings | None = None,
+    *,
+    llm_client: LlmClient | None = None,
+) -> FastAPI:
+    """Application factory (tests inject Settings and a fake LLM)."""
     cfg = settings or get_settings()
     setup_logging(cfg.log_level)
 
@@ -77,6 +86,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = cfg
+    if cfg.jwt_secret == "change-me":
+        logger.warning("JWT_SECRET is using the insecure default; set a long random value in .env")
+    session_factory = get_sessionmaker(cfg)
+    app.state.trace_repo = TraceRepository(session_factory)
+    app.state.conversation_repo = ConversationRepository(session_factory)
+    app.state.llm = llm_client or build_llm_client(cfg)
+    app.state.agent_runner = build_agent_runner(
+        cfg,
+        llm=app.state.llm,
+        trace_recorder=app.state.trace_repo,
+    )
 
     @app.middleware("http")
     async def request_id_middleware(request: Request, call_next):  # noqa: ANN001, ANN202
@@ -142,6 +162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app.include_router(health.router)
+    app.include_router(auth.router)
     app.include_router(metrics.router)
     app.include_router(chat.router)
     return app

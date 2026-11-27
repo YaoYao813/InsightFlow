@@ -9,15 +9,28 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import secrets
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.logging import get_logger, setup_logging
+from app.core.security import hash_password
 from app.db.models import AppUser, Base, DataSource, Role, UserRole
 from app.db.session import dispose_engine, get_engine, get_sessionmaker
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class SeedResult:
+    """Counts plus one-time demo credentials (never logged)."""
+
+    counts: dict[str, int] = field(default_factory=dict)
+    generated_credentials: list[tuple[str, str]] = field(default_factory=list)
+
 
 BUILTIN_ROLES: dict[str, dict] = {
     "admin": {
@@ -47,12 +60,22 @@ SEED_USERS: list[tuple[str, str, list[str]]] = [
     ("alice", "Alice (Finance)", ["finance"]),
     ("olivia", "Olivia (Operations)", ["operations"]),
     ("andy", "Andy (Analyst)", ["analyst"]),
+    ("vera", "Vera (Viewer)", ["viewer"]),
 ]
 
 
-async def seed(session: AsyncSession) -> dict[str, int]:
-    """Idempotently seed roles, demo users and the local DuckDB data source."""
+async def seed(
+    session: AsyncSession,
+    *,
+    demo_password: str | None = None,
+) -> SeedResult:
+    """Idempotently seed roles, demo users and the local DuckDB data source.
+
+    Demo users get a password hash. Without an explicit demo password a random
+    one is generated and returned once (never logged).
+    """
     created = {"roles": 0, "users": 0, "user_roles": 0, "data_sources": 0}
+    result = SeedResult(counts=created)
 
     role_by_name: dict[str, Role] = {}
     for name, spec in BUILTIN_ROLES.items():
@@ -76,6 +99,10 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             session.add(user)
             await session.flush()
             created["users"] += 1
+        if not user.password_hash:
+            password = demo_password or secrets.token_urlsafe(9)
+            user.password_hash = hash_password(password)
+            result.generated_credentials.append((username, password))
         for role_name in role_names:
             role = role_by_name[role_name]
             link = (
@@ -104,7 +131,7 @@ async def seed(session: AsyncSession) -> dict[str, int]:
         created["data_sources"] += 1
 
     await session.commit()
-    return created
+    return result
 
 
 async def create_tables() -> None:
@@ -114,30 +141,44 @@ async def create_tables() -> None:
         await conn.run_sync(Base.metadata.create_all)
 
 
-async def init(seed_only: bool = False) -> dict[str, int]:
+async def init(
+    seed_only: bool = False,
+    *,
+    demo_password: str | None = None,
+) -> SeedResult:
     """Create tables (unless seed_only) and seed built-in data."""
     if not seed_only:
         await create_tables()
     factory = get_sessionmaker()
     async with factory() as session:
-        result = await seed(session)
-    logger.info("metadata initialized", extra={"extra_fields": result})
+        result = await seed(session, demo_password=demo_password)
+    logger.info("metadata initialized", extra={"extra_fields": result.counts})
     return result
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Initialize InsightFlow metadata DB")
     parser.add_argument("--seed-only", action="store_true", help="skip table creation")
+    parser.add_argument(
+        "--demo-password",
+        default=None,
+        help="password for newly seeded demo users (or set DEMO_PASSWORD)",
+    )
     args = parser.parse_args()
     setup_logging()
+    password = args.demo_password or get_settings().demo_password or None
 
-    async def _run() -> None:
+    async def _run() -> SeedResult:
         try:
-            await init(seed_only=args.seed_only)
+            return await init(seed_only=args.seed_only, demo_password=password)
         finally:
             await dispose_engine()
 
-    asyncio.run(_run())
+    result = asyncio.run(_run())
+    if result.generated_credentials:
+        print("Demo credentials (shown once; local development only):")
+        for username, generated in result.generated_credentials:
+            print(f"  {username} / {generated}")
 
 
 if __name__ == "__main__":

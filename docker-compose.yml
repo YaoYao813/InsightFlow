@@ -35,6 +35,11 @@ services:
       SEMANTIC_DIR: /app/app/semantic
       QUERY_MAX_ROWS: "1000"
       QUERY_TIMEOUT_MS: "30000"
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      JWT_SECRET: ${JWT_SECRET:-change-me}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
     ports:
       - "8000:8000"
     volumes:
@@ -47,6 +52,7 @@ services:
     command: >
       sh -c "alembic upgrade head &&
              python -m app.db.init --seed-only &&
+             python -m app.semantic.loader --validate --sync &&
              python -m app.data.build_warehouse &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000"
 

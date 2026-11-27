@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import SessionDep, current_request_id
+from app.api.deps import MetricUser, SessionDep, current_request_id
 from app.core.errors import NotFoundError
 from app.core.schemas import ApiResponse, BaseSchema, PagedData, ok
 from app.db.models import MetricDefinition, MetricDimension
@@ -66,6 +66,7 @@ async def _dimensions_by_metric(
 @router.get("/metrics", response_model=ApiResponse[PagedData[MetricSummary]])
 async def list_metrics(
     session: SessionDep,
+    _user: MetricUser,
     q: str | None = Query(default=None, max_length=100),
     status: str | None = Query(default=None, max_length=16),
     page: int = Query(default=1, ge=1),
@@ -120,6 +121,7 @@ async def list_metrics(
 async def get_metric(
     name: str,
     session: SessionDep,
+    _user: MetricUser,
 ) -> ApiResponse[MetricDetail]:
     """Return one metric with SQL expression, dimensions and access roles."""
     definition = (

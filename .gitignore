@@ -14,6 +14,10 @@ htmlcov/
 # Local analytics data / generated artifacts
 data/*.duckdb
 data/*.duckdb.wal
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
 data/warehouse.duckdb
 data/chroma/
 app/evals/reports/

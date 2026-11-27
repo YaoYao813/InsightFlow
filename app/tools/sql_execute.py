@@ -38,10 +38,12 @@ class SqlExecuteResult(BaseSchema):
 class SqlExecuteTool:
     """Internal, admin-only tool that executes governed read-only SQL."""
 
+    # Internal agent tool. It is not exposed as an HTTP endpoint; the
+    # admin-only /query/execute API remains separate and unimplemented.
     spec = ToolSpec(
         name="sql_execute",
         description="Execute a single governed read-only SQL statement and audit it",
-        required_scopes=["admin:*"],
+        required_scopes=["chat:ask"],
     )
 
     def __init__(
@@ -146,10 +148,19 @@ def _elapsed_ms(started: float) -> int:
 def build_default_registry(
     executor: ReadOnlyExecutor,
     audit_repository: QueryAuditRepository | None = None,
+    catalog=None,  # noqa: ANN001 - SemanticCatalog
 ):
-    """Registry used by the application; later phases add more tools."""
+    """Registry used by the agent; all DB access flows through these tools."""
+    from app.semantic.catalog import get_catalog
     from app.tools.registry import ToolRegistry
+    from app.tools.semantic import MetricLookupTool, SchemaLookupTool, SemanticSearchTool
+    from app.tools.sql_validate import SqlValidateTool
 
+    semantic_catalog = catalog or get_catalog()
     registry = ToolRegistry()
     registry.register(SqlExecuteTool(executor, audit_repository))
+    registry.register(SqlValidateTool(executor.policy))
+    registry.register(MetricLookupTool(semantic_catalog))
+    registry.register(SchemaLookupTool(semantic_catalog))
+    registry.register(SemanticSearchTool(semantic_catalog))
     return registry

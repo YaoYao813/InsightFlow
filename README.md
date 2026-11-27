@@ -4,12 +4,12 @@
 
 > InsightFlow 只读分析。它不写 FlashMall OLTP、不建活动、不调库存、不进入秒杀主链路。
 
-文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md)
+文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Phase 2 baseline](docs/BASELINE.md)
 
 ## 当前阶段
 
-Phase 0 + Phase 1（工程骨架、元数据层、DuckDB 星型模型、语义层、SQL 治理基础、评测 runner 骨架、测试）。
-RAG、多 Agent、记忆、前端、真实 LLM 调用不在本阶段范围内。
+Phase 0 + Phase 1 + Phase 2（单 Agent NL2SQL、DeepSeek 适配、JWT 认证、SSE 问数、评测 adapter）。
+未实现：RAG/向量检索、多 Agent、长期记忆、前端、完整 RBAC/RLS/列脱敏（Phase 3+）。
 
 ## 快速开始
 
@@ -18,29 +18,100 @@ python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 cp .env.example .env
+# 编辑 .env：LLM_API_KEY、JWT_SECRET（强随机串）；可选 DEMO_PASSWORD
 
-# 可选：本地基础设施。没有 PostgreSQL 时，测试使用 SQLite（aiosqlite）。
+# 本地基础设施（测试无 PostgreSQL 时使用 SQLite）
 docker compose up -d postgres redis
 
-# 构建 DuckDB 分析快照（固定随机种子，可复现）
-python -m app.data.build_warehouse
+# 建元数据表 + 角色/用户/数据源；首次会输出演示账号密码（只打印一次）
+python -m app.db.init
 
-# 校验语义层（--sync 需要 PostgreSQL 可用）
-python -m app.semantic.loader --validate
+# 语义层同步 + DuckDB 快照
+python -m app.semantic.loader --validate --sync
+python -m app.data.build_warehouse
 
 # 运行 API
 uvicorn app.main:app --reload --port 8000
 # http://127.0.0.1:8000/docs
+```
 
-# 评测（Phase 1 使用规则生成器验证 runner，不调用 LLM）
+登录并问数：
+
+```bash
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"alice","password":"<demo password>"}' | python -c "import sys,json;print(json.load(sys.stdin)['data']['access_token'])")
+
+curl -N -X POST http://127.0.0.1:8000/api/v1/chat \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"message":"2025 年 11 月支付订单数是多少？"}'
+```
+
+评测：
+
+```bash
+# gold SQL 回放：验证 runner/治理/执行闭环，不代表 NL2SQL 准确率
 python -m app.evals.run --suite smoke
 
-# 质量
+# 真实单 Agent 基线：需要 LLM_API_KEY 和已初始化的元数据库（审计写入）
+python -m app.evals.run --suite smoke --mode agent
+```
+
+质量：
+
+```bash
 ruff check .
 ruff format --check .
 pytest tests/unit tests/integration tests/security -q
-pytest tests/evals -q -m "not slow"
+pytest tests/evals -q
 ```
+
+> Phase 2 的 `/chat` 需要登录；`viewer` 只有 `metric:read`，调用 `/chat` 返回 403。
+> 完整 RBAC、RLS、列脱敏仍在 Phase 3。
+
+## 本地基础设施
+
+### JWT_SECRET
+
+- HS256 建议使用 **至少 32 字节（256 bit）随机值**；`token_urlsafe(48)` 会生成约 64 个 ASCII 字符。
+- 生成：`python -c "import secrets; print(secrets.token_urlsafe(48))"`。
+- 只写入 `.env`，不要提交；修改后旧 token 全部失效。
+
+### PostgreSQL 三种选择
+
+**A. Docker（推荐，需 Docker Desktop 已启动）**
+
+```bash
+docker compose up -d postgres redis
+docker compose ps
+python -m alembic upgrade head
+python -m app.db.init --seed-only
+```
+
+`.env` 使用默认的 `postgresql+asyncpg://insightflow:insightflow@localhost:5432/insightflow`。
+如 5432 被占用，先停本地 PostgreSQL，或同时修改 compose 端口映射与 `DATABASE_URL`。
+
+**B. 本机安装 PostgreSQL 16**
+
+```sql
+CREATE USER insightflow WITH PASSWORD 'insightflow';
+CREATE DATABASE insightflow OWNER insightflow;
+```
+
+然后在 `.env` 填对应的 `DATABASE_URL`，执行 `python -m alembic upgrade head` + `python -m app.db.init --seed-only`。
+
+**C. SQLite 本地回退（不依赖 PostgreSQL）**
+
+```dotenv
+DATABASE_URL=sqlite+aiosqlite:///./data/metadata.db
+```
+
+```bash
+python -m app.db.init
+python -m app.semantic.loader --validate --sync
+```
+
+仅用于本地开发/基线；生产仍使用 PostgreSQL。Redis 在 Phase 2 不是必需依赖。
 
 ## 关键约束
 

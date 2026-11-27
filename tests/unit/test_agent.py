@@ -1,0 +1,202 @@
+"""Single-agent graph: success, clarification, repair and fail-closed paths."""
+
+from __future__ import annotations
+
+import uuid
+
+from app.agents.models import AgentEvent
+from app.agents.single import SingleAgentRunner
+from app.core.auth import UserContext
+from app.core.config import Settings
+from app.llm.fake import DisabledLlmClient, FakeLlmClient
+from app.semantic.catalog import SemanticCatalog
+from app.sql.executor import ReadOnlyExecutor
+from app.tools.sql_execute import build_default_registry
+
+QUESTION = "2025 年 11 月支付订单数是多少？"
+INTENT = {
+    "intent": "metric_query",
+    "metrics": ["order_count"],
+    "time_range": {"start": "2025-11-01", "end": "2025-11-30"},
+    "dimensions": [],
+    "needs_clarification": False,
+    "clarification_question": None,
+    "clarification_options": [],
+}
+GOLD_SQL = (
+    "SELECT COUNT(DISTINCT order_id) AS order_count FROM fact_order "
+    "WHERE order_status <> 'cancelled' "
+    "AND order_date_key >= DATE '2025-11-01' "
+    "AND order_date_key < DATE '2025-12-01'"
+)
+
+
+def _user() -> UserContext:
+    return UserContext(
+        id=uuid.uuid4(),
+        username="alice",
+        roles=["finance"],
+        scopes=["chat:ask", "metric:read", "schema:read"],
+    )
+
+
+def _runner(
+    llm,  # noqa: ANN001
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    settings: Settings,
+) -> SingleAgentRunner:
+    return SingleAgentRunner(
+        llm=llm,
+        catalog=catalog,
+        executor=executor,
+        tools=build_default_registry(executor, None, catalog),
+        settings=settings,
+    )
+
+
+async def _run(runner: SingleAgentRunner, question: str = QUESTION):  # noqa: ANN202
+    events: list[AgentEvent] = []
+
+    async def emit(event: AgentEvent) -> None:
+        events.append(event)
+
+    outcome = await runner.run(question, _user(), request_id="req_agent", emit=emit)
+    return outcome, events
+
+
+async def test_agent_success_path(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    llm = FakeLlmClient([INTENT, {"sql": GOLD_SQL, "explanation": "x"}])
+    outcome, events = await _run(_runner(llm, executor, catalog, app_settings))
+    assert outcome.status == "success"
+    assert outcome.rows == [[261]]
+    assert outcome.row_count == 1
+    assert outcome.sql and "LIMIT 1000" in outcome.sql
+    assert outcome.citations
+    assert outcome.llm_calls == 2
+    assert outcome.step_count >= 8
+    event_types = [event.event for event in events]
+    assert "sql" in event_types
+    assert "table" in event_types
+    assert "message" in event_types
+    assert "error" not in event_types
+
+
+async def test_agent_resolves_chinese_metric_alias(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    intent = {**INTENT, "metrics": ["订单数"]}
+    llm = FakeLlmClient([intent, {"sql": GOLD_SQL, "explanation": "x"}])
+    outcome, _ = await _run(_runner(llm, executor, catalog, app_settings))
+    assert outcome.status == "success"
+
+
+async def test_agent_clarifies_relative_time(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    llm = FakeLlmClient(
+        [
+            {
+                "intent": "metric_query",
+                "metrics": ["gmv"],
+                "time_range": None,
+                "dimensions": [],
+            }
+        ]
+    )
+    outcome, events = await _run(_runner(llm, executor, catalog, app_settings), "本月 GMV 是多少？")
+    assert outcome.status == "clarify"
+    assert outcome.clarification is not None
+    assert "时间范围" in outcome.clarification.question
+    assert "clarify" in [event.event for event in events]
+    assert "sql" not in [event.event for event in events]
+
+
+async def test_agent_clarifies_out_of_range_time(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    intent = {
+        **INTENT,
+        "time_range": {"start": "2024-01-01", "end": "2024-12-31"},
+    }
+    llm = FakeLlmClient([intent])
+    outcome, _ = await _run(_runner(llm, executor, catalog, app_settings), "2024 年 GMV 是多少？")
+    assert outcome.status == "clarify"
+    assert outcome.clarification is not None
+    assert "2025" in outcome.clarification.question
+
+
+async def test_agent_repairs_guard_rejected_sql(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    llm = FakeLlmClient(
+        [
+            INTENT,
+            {"sql": "DELETE FROM fact_order"},
+            {"sql": GOLD_SQL, "explanation": "fixed"},
+        ]
+    )
+    outcome, events = await _run(_runner(llm, executor, catalog, app_settings))
+    assert outcome.status == "success"
+    assert outcome.llm_calls == 3
+    assert outcome.rows == [[261]]
+    assert "sql" in [event.event for event in events]
+
+
+async def test_agent_repairs_after_execution_error(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    bad_sql = (
+        "SELECT NOT_A_FUNC(pay_amount) AS x FROM fact_order "
+        "WHERE order_date_key >= DATE '2025-11-01' "
+        "AND order_date_key < DATE '2025-12-01'"
+    )
+    llm = FakeLlmClient([INTENT, {"sql": bad_sql}, {"sql": GOLD_SQL, "explanation": "fixed"}])
+    outcome, _ = await _run(_runner(llm, executor, catalog, app_settings))
+    assert outcome.status == "success"
+    assert outcome.llm_calls == 3
+
+
+async def test_agent_fails_closed_when_repair_exhausted(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    llm = FakeLlmClient(
+        [
+            INTENT,
+            {"sql": "DELETE FROM fact_order"},
+            {"sql": "DROP TABLE fact_order"},
+        ]
+    )
+    outcome, events = await _run(_runner(llm, executor, catalog, app_settings))
+    assert outcome.status == "error"
+    assert outcome.error is not None
+    assert outcome.error.code == 2001
+    assert "error" in [event.event for event in events]
+
+
+async def test_agent_reports_missing_llm_config(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    outcome, events = await _run(_runner(DisabledLlmClient(), executor, catalog, app_settings))
+    assert outcome.status == "error"
+    assert outcome.error is not None
+    assert outcome.error.code == 3001
+    assert "error" in [event.event for event in events]

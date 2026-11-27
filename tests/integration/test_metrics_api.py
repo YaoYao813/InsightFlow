@@ -9,8 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 async def test_list_metrics(
     api_client: httpx.AsyncClient,
     seeded_session: AsyncSession,
+    auth_headers: dict[str, str],
 ) -> None:
-    response = await api_client.get("/api/v1/metrics", params={"size": 100})
+    response = await api_client.get("/api/v1/metrics", params={"size": 100}, headers=auth_headers)
     assert response.status_code == 200
     body = response.json()
     assert body["code"] == 0
@@ -22,8 +23,11 @@ async def test_list_metrics(
 async def test_filter_metrics(
     api_client: httpx.AsyncClient,
     seeded_session: AsyncSession,
+    auth_headers: dict[str, str],
 ) -> None:
-    response = await api_client.get("/api/v1/metrics", params={"q": "repurchase"})
+    response = await api_client.get(
+        "/api/v1/metrics", params={"q": "repurchase"}, headers=auth_headers
+    )
     body = response.json()
     assert body["data"]["total"] == 1
     assert body["data"]["items"][0]["name"] == "repurchase_rate"
@@ -32,8 +36,9 @@ async def test_filter_metrics(
 async def test_metric_detail(
     api_client: httpx.AsyncClient,
     seeded_session: AsyncSession,
+    auth_headers: dict[str, str],
 ) -> None:
-    response = await api_client.get("/api/v1/metrics/gmv")
+    response = await api_client.get("/api/v1/metrics/gmv", headers=auth_headers)
     assert response.status_code == 200
     detail = response.json()["data"]
     assert detail["name"] == "gmv"
@@ -46,8 +51,9 @@ async def test_metric_detail(
 async def test_metric_not_found(
     api_client: httpx.AsyncClient,
     seeded_session: AsyncSession,
+    auth_headers: dict[str, str],
 ) -> None:
-    response = await api_client.get("/api/v1/metrics/does_not_exist")
+    response = await api_client.get("/api/v1/metrics/does_not_exist", headers=auth_headers)
     assert response.status_code == 404
     body = response.json()
     assert body["code"] == 1004
@@ -57,7 +63,8 @@ async def test_metric_not_found(
 async def test_invalid_page_size(
     api_client: httpx.AsyncClient,
     seeded_session: AsyncSession,
+    auth_headers: dict[str, str],
 ) -> None:
-    response = await api_client.get("/api/v1/metrics", params={"size": 0})
+    response = await api_client.get("/api/v1/metrics", params={"size": 0}, headers=auth_headers)
     assert response.status_code == 400
     assert response.json()["code"] == 1001
