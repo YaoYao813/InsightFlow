@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     agent_max_sql_attempts: int = Field(default=2, ge=1, le=5)
     agent_max_steps: int = Field(default=12, ge=4, le=50)
 
+    chat_rate_limit: int = Field(default=10, ge=1)
+    eval_rate_limit: int = Field(default=2, ge=1)
+    query_rate_limit: int = Field(default=5, ge=1)
+    rate_limit_window_seconds: int = Field(default=60, ge=1)
+
     @field_validator(*_PATH_FIELDS, mode="after")
     @classmethod
     def _resolve_project_path(cls, value: Path) -> Path:

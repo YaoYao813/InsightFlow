@@ -26,6 +26,7 @@ from app.db.models import (
     DataSource,
     RlsPolicy,
     Role,
+    RoleDataSource,
     TableCatalog,
     UserRole,
 )
@@ -46,6 +47,8 @@ BUILTIN_ROLES: dict[str, dict] = {
     "admin": {
         "description": "全部权限，含审计/评测/记忆审批",
         "scopes": ["admin:*"],
+        "bypass_rls": True,
+        "bypass_masking": True,
     },
     "finance": {
         "description": "财务指标与审计查看",
@@ -54,6 +57,8 @@ BUILTIN_ROLES: dict[str, dict] = {
     "operations": {
         "description": "运营指标问数",
         "scopes": ["chat:ask", "metric:read", "schema:read"],
+        "enforce_rls": True,
+        "enforce_masking": True,
     },
     "analyst": {
         "description": "分析师，可跑评测",
@@ -91,6 +96,7 @@ async def seed(
         "data_sources": 0,
         "rls_policies": 0,
         "column_masks": 0,
+        "role_data_sources": 0,
     }
     result = SeedResult(counts=created)
 
@@ -105,6 +111,10 @@ async def seed(
         else:
             role.description = spec["description"]
             role.scopes = spec["scopes"]
+        role.enforce_rls = bool(spec.get("enforce_rls", False))
+        role.enforce_masking = bool(spec.get("enforce_masking", False))
+        role.bypass_rls = bool(spec.get("bypass_rls", False))
+        role.bypass_masking = bool(spec.get("bypass_masking", False))
         role_by_name[name] = role
 
     for username, display_name, role_names in SEED_USERS:
@@ -151,9 +161,40 @@ async def seed(
         session, role_by_name["operations"], source.id
     )
     created["column_masks"] = await _seed_operations_masks(session, role_by_name["operations"])
+    created["role_data_sources"] = await _seed_role_data_sources(session, role_by_name, source.id)
 
     await session.commit()
     return result
+
+
+async def _seed_role_data_sources(
+    session: AsyncSession,
+    roles: dict[str, Role],
+    data_source_id,
+) -> int:
+    """Explicitly grant the local data source to every built-in role."""
+    created = 0
+    for role in roles.values():
+        grant = (
+            await session.execute(
+                select(RoleDataSource).where(
+                    RoleDataSource.role_id == role.id,
+                    RoleDataSource.data_source_id == data_source_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if grant is None:
+            session.add(
+                RoleDataSource(
+                    role_id=role.id,
+                    data_source_id=data_source_id,
+                    can_query=True,
+                )
+            )
+            created += 1
+        else:
+            grant.can_query = True
+    return created
 
 
 async def _seed_operations_masks(session: AsyncSession, role: Role) -> int:
@@ -208,6 +249,12 @@ async def _seed_operations_rls(
             "order_id IN (SELECT order_id FROM fact_order WHERE channel_id IN (1, 2, 3))"
         ),
         "dim_channel": "channel_id IN (1, 2, 3)",
+        # Explicit allow rows make default-deny coverage auditable.
+        "dim_date": "1=1",
+        "dim_user": "1=1",
+        "dim_product": "1=1",
+        "fact_seckill_event": "1=1",
+        "fact_inventory_snapshot": "1=1",
     }
     created = 0
     for table_name, expression in rules.items():
@@ -220,6 +267,11 @@ async def _seed_operations_rls(
                 )
             )
         ).scalar_one_or_none()
+        description = (
+            "demo: explicit allow"
+            if expression == "1=1"
+            else "demo: operations restricted to channels 1-3"
+        )
         if policy is None:
             session.add(
                 RlsPolicy(
@@ -227,13 +279,14 @@ async def _seed_operations_rls(
                     data_source_id=data_source_id,
                     table_name=table_name,
                     filter_expression=expression,
-                    description="demo: operations restricted to channels 1-3",
+                    description=description,
                     enabled=True,
                 )
             )
             created += 1
         else:
             policy.filter_expression = expression
+            policy.description = description
             policy.enabled = True
     return created
 

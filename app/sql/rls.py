@@ -49,6 +49,11 @@ def _parse_condition(text: str, dialect: str) -> exp.Expression:
     return condition
 
 
+def validate_rls_expression(text: str, dialect: str = "duckdb") -> None:
+    """Raise SqlExecutionError when a policy expression is not usable."""
+    _parse_condition(text, dialect)
+
+
 def _cte_names(expression: exp.Expression) -> set[str]:
     return {cte.alias_or_name.lower() for cte in expression.find_all(exp.CTE) if cte.alias_or_name}
 

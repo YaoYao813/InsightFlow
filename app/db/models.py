@@ -96,6 +96,10 @@ class Role(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     name: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     scopes: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    enforce_rls: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    enforce_masking: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    bypass_rls: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    bypass_masking: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class UserRole(Base):
@@ -107,6 +111,24 @@ class UserRole(Base):
     role_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("role.id", ondelete="CASCADE"), primary_key=True
     )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+
+class RoleDataSource(Base):
+    """Explicit role -> data source grant (default deny)."""
+
+    __tablename__ = "role_data_source"
+    __table_args__ = (Index("idx_role_data_source_source", "data_source_id"),)
+
+    role_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("role.id", ondelete="CASCADE"), primary_key=True
+    )
+    data_source_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("data_source.id", ondelete="CASCADE"), primary_key=True
+    )
+    can_query: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
     )

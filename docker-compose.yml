@@ -54,6 +54,7 @@ services:
              python -m app.db.init --seed-only &&
              python -m app.semantic.loader --validate --sync &&
              python -m app.db.init --seed-only &&
+             python -m app.db.security_check &&
              python -m app.data.build_warehouse &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000"
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
@@ -15,8 +16,28 @@ from app.sql.masking import MaskRule
 from app.sql.rls import RlsRule
 
 
+@dataclass(frozen=True)
+class SecurityFlags:
+    enforce_rls: bool = False
+    enforce_masking: bool = False
+    bypass_rls: bool = False
+    bypass_masking: bool = False
+
+
+@dataclass(frozen=True)
+class SecurityPolicySet:
+    flags: SecurityFlags = field(default_factory=SecurityFlags)
+    rls_rules: tuple[RlsRule, ...] = ()
+    mask_rules: tuple[MaskRule, ...] = ()
+    pii_columns: frozenset[tuple[str, str]] = frozenset()
+
+
 class SecurityPolicyProvider(Protocol):
     """Loads role-scoped RLS/masking rules from the metadata layer."""
+
+    async def load(
+        self, roles: list[str], data_source_id: uuid.UUID | None
+    ) -> SecurityPolicySet: ...
 
     async def rls_rules(
         self, roles: list[str], data_source_id: uuid.UUID | None

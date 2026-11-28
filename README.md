@@ -8,8 +8,8 @@
 
 ## 当前阶段
 
-Phase 0–3 核心：语义层、SQL 治理、单 Agent NL2SQL、JWT 认证、RBAC、RLS、列脱敏、查询审计与评测。
-未实现：RAG/向量检索、多 Agent、长期记忆、前端、限流/数据源级授权。
+Phase 0–3.1：语义层、SQL 治理、单 Agent NL2SQL、JWT 认证、RBAC、默认拒绝的 RLS/脱敏覆盖、数据源授权、查询审计、限流与评测。
+未实现：RAG/向量检索、多 Agent、长期记忆、前端。
 
 ## 快速开始
 
@@ -30,6 +30,8 @@ python -m app.db.init
 python -m app.semantic.loader --validate --sync
 # 再跑一次 seed：此时 catalogue 已存在，会安装 operations 的列脱敏策略
 python -m app.db.init --seed-only
+# 默认拒绝校验：表/列没有策略会失败
+python -m app.db.security_check
 python -m app.data.build_warehouse
 
 # 运行 API
@@ -70,7 +72,9 @@ pytest tests/evals -q
 
 > `/chat` 需要登录；`viewer` 只有 `metric:read`，调用 `/chat` 返回 403。
 > 演示 RLS：`operations` 只能看到渠道 1–3；`operations` 的邮箱/手机列会被部分脱敏。
-> 管理员角色绕过演示 RLS/脱敏；详见 [docs/SECURITY.md](docs/SECURITY.md)。
+> `enforce_rls`/`enforce_masking` 角色缺策略时默认拒绝；`admin` 的绕过是显式 flag。
+> `/chat` 默认 10 次/分钟（Redis 或进程内限流），超限返回 429。
+> 详见 [docs/SECURITY.md](docs/SECURITY.md)。
 
 ## 本地基础设施
 

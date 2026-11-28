@@ -61,10 +61,12 @@ tables:
         data_type: VARCHAR
         nullable: true
         description: 脱敏邮箱
+        pii: true
       phone_masked:
         data_type: VARCHAR
         nullable: true
         description: 脱敏手机号
+        pii: true
       register_time:
         data_type: TIMESTAMP
         nullable: false

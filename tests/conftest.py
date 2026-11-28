@@ -107,6 +107,9 @@ async def seeded_session(
 ) -> AsyncSession:
     await seed(session, demo_password=DEMO_PASSWORD)
     await sync_bundle(session, semantic_bundle)
+    # Mirror production: the second seed installs column masks once the
+    # catalog exists.
+    await seed(session, demo_password=DEMO_PASSWORD)
     await session.commit()
     return session
 
@@ -119,8 +122,16 @@ async def api_client_factory(app_settings: Settings, metadata_engine):  # noqa: 
 
     clients: list[httpx.AsyncClient] = []
 
-    async def factory(llm_client=None):  # noqa: ANN001, ANN202
-        application = create_app(app_settings, llm_client=llm_client)
+    async def factory(
+        llm_client=None,  # noqa: ANN001
+        settings: Settings | None = None,
+        rate_limiter=None,  # noqa: ANN001
+    ):  # noqa: ANN202
+        application = create_app(
+            settings or app_settings,
+            llm_client=llm_client,
+            rate_limiter=rate_limiter,
+        )
         transport = httpx.ASGITransport(app=application)
         client = httpx.AsyncClient(transport=transport, base_url="http://test")
         clients.append(client)

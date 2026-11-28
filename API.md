@@ -83,7 +83,7 @@
 
 - 每用户：`chat` 10 次/分钟；`eval` 2 次/分钟；`query/execute` 5 次/分钟。
 - 超限返回 `429` + `Retry-After`。
-- 基于 Redis 令牌桶，按 `user_id + endpoint` 计数。
+- Phase 3.1 已实现固定窗口限流：Redis 原子脚本；无 Redis 时使用进程内限流。按 `user_id + endpoint` 计数。
 
 ### 1.7 幂等
 

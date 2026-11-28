@@ -12,7 +12,7 @@ import duckdb
 import sqlglot
 from pydantic import BaseModel, Field
 
-from app.core.errors import QueryTimeoutError, SqlExecutionError
+from app.core.errors import PermissionDeniedError, QueryTimeoutError, SqlExecutionError
 from app.data.olap import connect_read_only
 from app.sql.guard import GuardPolicy, validate_sql
 from app.sql.masking import MaskRule, apply_masking
@@ -59,12 +59,26 @@ class ReadOnlyExecutor:
         *,
         rls_rules: Sequence[RlsRule] = (),
         mask_rules: Sequence[MaskRule] = (),
+        require_rls_coverage: bool = False,
+        required_pii: frozenset[tuple[str, str]] = frozenset(),
     ) -> QueryResult:
-        """Validate, apply RLS/masking, then execute read-only SQL."""
+        """Validate, enforce policy coverage, apply RLS/masking, then execute."""
         guarded = validate_sql(sql, self.policy)
+        if require_rls_coverage:
+            covered = {rule.table_name.lower() for rule in rls_rules}
+            missing = [table for table in guarded.tables if table not in covered]
+            if missing:
+                raise PermissionDeniedError(
+                    "RLS policy coverage missing for tables: " + ", ".join(missing)
+                )
         expression = sqlglot.parse_one(guarded.sql, read=self.policy.dialect)
-        if mask_rules:
-            expression = apply_masking(expression, mask_rules, dialect=self.policy.dialect)
+        if mask_rules or required_pii:
+            expression = apply_masking(
+                expression,
+                mask_rules,
+                required_pii=required_pii,
+                dialect=self.policy.dialect,
+            )
         if rls_rules:
             expression = apply_rls(expression, rls_rules, dialect=self.policy.dialect)
         effective_sql = expression.sql(dialect=self.policy.dialect)

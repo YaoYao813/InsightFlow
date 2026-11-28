@@ -40,7 +40,7 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-markers = ["slow: slow tests"]
+markers = ["slow: slow tests", "postgres: requires PostgreSQL"]
 filterwarnings = ["ignore::DeprecationWarning:duckdb.*"]
 
 [tool.ruff]

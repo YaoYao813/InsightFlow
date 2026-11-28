@@ -23,6 +23,7 @@ from app.core.logging import (
     set_request_id,
     setup_logging,
 )
+from app.core.rate_limit import RateLimiter, build_rate_limiter
 from app.core.schemas import ApiResponse
 from app.db.repositories.conversations import ConversationRepository
 from app.db.repositories.traces import TraceRepository
@@ -64,6 +65,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     llm_client: LlmClient | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     """Application factory (tests inject Settings and a fake LLM)."""
     cfg = settings or get_settings()
@@ -76,6 +78,7 @@ def create_app(
             extra={"extra_fields": {"env": cfg.app_env, "version": cfg.app_version}},
         )
         yield
+        await app.state.rate_limiter.close()
         await dispose_engine()
         logger.info("insightflow stopped")
 
@@ -92,6 +95,7 @@ def create_app(
     app.state.trace_repo = TraceRepository(session_factory)
     app.state.conversation_repo = ConversationRepository(session_factory)
     app.state.llm = llm_client or build_llm_client(cfg)
+    app.state.rate_limiter = rate_limiter or build_rate_limiter(cfg)
     app.state.agent_runner = build_agent_runner(
         cfg,
         llm=app.state.llm,
@@ -125,6 +129,7 @@ def create_app(
                 request_id=_request_id(request),
                 data=exc.details or None,
             ),
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)

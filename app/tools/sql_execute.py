@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import Field
 
 from app.core.errors import (
+    AppError,
     QueryTimeoutError,
     SqlExecutionError,
     SqlGuardError,
@@ -68,14 +69,10 @@ class SqlExecuteTool:
         if not isinstance(args, SqlExecuteArgs):
             raise TypeError("sql_execute expects SqlExecuteArgs")
         started = time.perf_counter()
-        rls_rules = []
-        mask_rules = []
+        policy_set = None
         if self.policy_provider is not None:
             try:
-                rls_rules = await self.policy_provider.rls_rules(
-                    context.roles, context.data_source_id
-                )
-                mask_rules = await self.policy_provider.mask_rules(context.roles)
+                policy_set = await self.policy_provider.load(context.roles, context.data_source_id)
             except Exception as exc:  # noqa: BLE001 - fail closed on policy load
                 await self._audit(
                     context,
@@ -89,8 +86,14 @@ class SqlExecuteTool:
             result = await asyncio.to_thread(
                 self.executor.execute,
                 args.sql,
-                rls_rules=rls_rules,
-                mask_rules=mask_rules,
+                rls_rules=policy_set.rls_rules if policy_set else (),
+                mask_rules=policy_set.mask_rules if policy_set else (),
+                require_rls_coverage=(policy_set.flags.enforce_rls if policy_set else False),
+                required_pii=(
+                    policy_set.pii_columns
+                    if policy_set and policy_set.flags.enforce_masking
+                    else frozenset()
+                ),
             )
         except SqlGuardError as exc:
             await self._audit(
@@ -115,6 +118,16 @@ class SqlExecuteTool:
                 context,
                 args.sql,
                 status="error",
+                reason=exc.message,
+                latency_ms=_elapsed_ms(started),
+            )
+            raise
+        except AppError as exc:
+            status = "blocked" if exc.code in {1003, 2001} else "error"
+            await self._audit(
+                context,
+                args.sql,
+                status=status,
                 reason=exc.message,
                 latency_ms=_elapsed_ms(started),
             )

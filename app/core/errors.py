@@ -17,9 +17,11 @@ class AppError(Exception):
         message: str | None = None,
         *,
         details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         self.message = message or self.default_message
         self.details = details or {}
+        self.headers = headers or {}
         super().__init__(self.message)
 
 
@@ -51,6 +53,18 @@ class RateLimitError(AppError):
     code = 1005
     http_status = 429
     default_message = "rate limit exceeded"
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        retry_after: int = 60,
+    ) -> None:
+        super().__init__(
+            message,
+            details={"retry_after": retry_after},
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 class SqlGuardError(AppError):

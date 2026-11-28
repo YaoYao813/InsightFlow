@@ -76,8 +76,7 @@ async def test_sync_is_idempotent(
 async def test_demo_column_masks_seed_after_semantic_sync(
     seeded_session: AsyncSession,
 ) -> None:
-    """Re-running seed after catalog sync installs demo PII masks."""
-    result = await seed(seeded_session, demo_password="test-password")
+    """Seeding after catalog sync installs demo PII masks idempotently."""
+    await seed(seeded_session, demo_password="test-password")
     await seeded_session.commit()
-    assert result.counts["column_masks"] >= 2
     assert await _count(seeded_session, ColumnMaskPolicy) >= 2

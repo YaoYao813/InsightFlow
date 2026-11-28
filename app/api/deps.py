@@ -16,7 +16,7 @@ from app.core.config import Settings
 from app.core.errors import AuthError, PermissionDeniedError
 from app.core.logging import get_request_id
 from app.core.security import decode_access_token
-from app.db.models import AppUser, DataSource, Role, UserRole
+from app.db.models import AppUser, DataSource, Role, RoleDataSource, UserRole
 from app.db.session import get_sessionmaker
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -78,16 +78,26 @@ async def get_current_user(
         for scope in role.scopes or []:
             if scope not in scopes:
                 scopes.append(scope)
-    data_sources = list(
-        (
-            await session.execute(select(DataSource.name).where(DataSource.status == "active"))
-        ).scalars()
-    )
+    role_names = [role.name for role in roles]
+    if "admin" in role_names:
+        data_sources_query = select(DataSource.name).where(DataSource.status == "active")
+    else:
+        data_sources_query = (
+            select(DataSource.name)
+            .join(RoleDataSource, RoleDataSource.data_source_id == DataSource.id)
+            .where(
+                RoleDataSource.role_id.in_([role.id for role in roles]),
+                RoleDataSource.can_query.is_(True),
+                DataSource.status == "active",
+            )
+            .distinct()
+        )
+    data_sources = list((await session.execute(data_sources_query)).scalars())
     return UserContext(
         id=user.id,
         username=user.username,
         display_name=user.display_name,
-        roles=[role.name for role in roles],
+        roles=role_names,
         scopes=scopes,
         data_sources=data_sources,
     )

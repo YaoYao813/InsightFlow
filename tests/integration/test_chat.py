@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import InMemoryRateLimiter
 from app.db.models import AgentRun, Conversation, Message, QueryAudit, ToolCall
 from app.llm.fake import FakeLlmClient
 
@@ -139,6 +140,32 @@ async def test_chat_reports_missing_llm_key(
     assert '"code": 3001' in body
     assert "LLM is not configured" in body
     assert '"status": "error"' in body
+
+
+async def test_chat_rate_limit_returns_429(
+    api_client_factory,  # noqa: ANN001
+    seeded_session: AsyncSession,
+    auth_headers: dict[str, str],
+    app_settings,  # noqa: ANN001
+) -> None:
+    client = await api_client_factory(
+        settings=app_settings.model_copy(update={"chat_rate_limit": 1}),
+        rate_limiter=InMemoryRateLimiter(),
+    )
+    first = await client.post(
+        "/api/v1/chat",
+        json={"message": "2025 年 GMV 是多少？"},
+        headers=auth_headers,
+    )
+    assert first.status_code == 200
+    second = await client.post(
+        "/api/v1/chat",
+        json={"message": "2025 年 GMV 是多少？"},
+        headers=auth_headers,
+    )
+    assert second.status_code == 429
+    assert second.json()["code"] == 1005
+    assert int(second.headers["Retry-After"]) >= 1
 
 
 @pytest.mark.parametrize("message", ["", "x" * 2001])

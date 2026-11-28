@@ -72,6 +72,10 @@ erDiagram
 | `name` | VARCHAR(32) | UNIQUE, NOT NULL | admin/finance/operations/analyst/viewer |
 | `description` | TEXT | | |
 | `scopes` | JSONB | NOT NULL, default '[]' | 功能权限列表 |
+| `enforce_rls` | BOOLEAN | NOT NULL, default false | true 时查询表必须有 RLS 策略 |
+| `enforce_masking` | BOOLEAN | NOT NULL, default false | true 时 PII 列必须有脱敏策略 |
+| `bypass_rls` | BOOLEAN | NOT NULL, default false | 显式绕过 RLS；enforce 优先 |
+| `bypass_masking` | BOOLEAN | NOT NULL, default false | 显式绕过脱敏；enforce 优先 |
 | `created_at` | TIMESTAMPTZ | NOT NULL, default now() | |
 
 内置角色：
@@ -90,6 +94,17 @@ erDiagram
 |---|---|---|---|
 | `user_id` | UUID | FK app_user(id), PK | |
 | `role_id` | UUID | FK role(id), PK | |
+| `created_at` | TIMESTAMPTZ | NOT NULL, default now() | |
+
+#### `role_data_source`
+
+显式授权角色可查询的数据源；没有记录即拒绝。
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `role_id` | UUID | FK role(id), PK | |
+| `data_source_id` | UUID | FK data_source(id), PK | |
+| `can_query` | BOOLEAN | NOT NULL, default true | |
 | `created_at` | TIMESTAMPTZ | NOT NULL, default now() | |
 
 #### `rls_policy`

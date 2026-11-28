@@ -15,7 +15,12 @@ from sqlalchemy import select
 
 from app.agents.models import AgentErrorInfo, AgentEvent, AgentOutcome
 from app.api.deps import ChatUser, SessionDep, current_request_id
-from app.core.errors import AppValidationError, NotFoundError
+from app.core.errors import (
+    AppValidationError,
+    NotFoundError,
+    PermissionDeniedError,
+    RateLimitError,
+)
 from app.core.logging import get_logger
 from app.core.schemas import BaseSchema
 from app.db.models import DataSource
@@ -88,12 +93,25 @@ async def chat(
     runner = request.app.state.agent_runner
     request_id = current_request_id() or f"req_{uuid.uuid4().hex[:16]}"
 
+    decision = await request.app.state.rate_limiter.hit(
+        f"if:rate:{user.id}:chat",
+        settings.chat_rate_limit,
+        settings.rate_limit_window_seconds,
+    )
+    if not decision.allowed:
+        raise RateLimitError(
+            "chat rate limit exceeded",
+            retry_after=decision.retry_after,
+        )
+
     data_source_name = payload.data_source or "local_duckdb"
     data_source = (
         await session.execute(select(DataSource).where(DataSource.name == data_source_name))
     ).scalar_one_or_none()
     if data_source is None or data_source.status != "active":
         raise NotFoundError(f"data source {data_source_name!r} not found")
+    if data_source_name not in user.data_sources:
+        raise PermissionDeniedError(f"role cannot access data source {data_source_name!r}")
     if not data_source.is_read_only:
         raise AppValidationError("data source is not read-only; refusing to query")
 

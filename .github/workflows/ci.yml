@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Test (SQLite metadata + DuckDB)
+        run: pytest tests/unit tests/integration tests/security tests/evals -q
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: insightflow
+          POSTGRES_PASSWORD: insightflow
+          POSTGRES_DB: insightflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U insightflow -d insightflow"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://insightflow:insightflow@localhost:5432/insightflow
+      POSTGRES_TEST_URL: postgresql+asyncpg://insightflow:insightflow@localhost:5432/insightflow
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Migrate
+        run: python -m alembic upgrade head
+      - name: PostgreSQL security integration
+        run: pytest tests/integration/test_postgres_security.py -q -m postgres

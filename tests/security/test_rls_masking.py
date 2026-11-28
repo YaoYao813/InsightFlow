@@ -8,11 +8,14 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import SqlExecutionError
+from app.core.errors import PermissionDeniedError, SqlExecutionError
+from app.data.audit import QueryAuditRepository
 from app.db.models import (
+    AppUser,
     ColumnCatalog,
     ColumnMaskPolicy,
     DataSource,
+    RlsPolicy,
     Role,
     TableCatalog,
 )
@@ -163,6 +166,11 @@ async def test_policy_repository_and_tool_enforce_rls(
         "fact_order_item",
         "fact_refund",
         "dim_channel",
+        "dim_date",
+        "dim_user",
+        "dim_product",
+        "fact_seckill_event",
+        "fact_inventory_snapshot",
     }
     assert await repository.rls_rules(["finance"], source.id) == []
     assert await repository.rls_rules(["admin"], source.id) == []
@@ -187,7 +195,10 @@ async def test_policy_repository_and_tool_enforce_rls(
     )
     await seeded_session.commit()
     mask_rules = await repository.mask_rules(["operations"])
-    assert len(mask_rules) == 1
+    assert {rule.column_name for rule in mask_rules} == {
+        "email_masked",
+        "phone_masked",
+    }
 
     context = ToolContext(
         request_id="req_rls",
@@ -224,3 +235,205 @@ async def test_policy_repository_and_tool_enforce_rls(
         "sql_execute", SqlExecuteArgs(sql="SELECT COUNT(*) AS n FROM fact_order"), admin
     )
     assert unrestricted.rows == [[1800]]
+
+
+async def test_missing_rls_coverage_denies_and_audits(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    seeded_session: AsyncSession,
+    session_factory,  # noqa: ANN001
+) -> None:
+    operations_role = (
+        await seeded_session.execute(select(Role).where(Role.name == "operations"))
+    ).scalar_one()
+    source = (
+        await seeded_session.execute(select(DataSource).where(DataSource.name == "local_duckdb"))
+    ).scalar_one()
+    user = (
+        await seeded_session.execute(select(AppUser).where(AppUser.username == "olivia"))
+    ).scalar_one()
+    policy = (
+        await seeded_session.execute(
+            select(RlsPolicy).where(
+                RlsPolicy.role_id == operations_role.id,
+                RlsPolicy.data_source_id == source.id,
+                RlsPolicy.table_name == "fact_order",
+            )
+        )
+    ).scalar_one()
+    await seeded_session.delete(policy)
+    await seeded_session.commit()
+
+    repository = SecurityPolicyRepository(session_factory)
+    audit_repository = QueryAuditRepository(session_factory)
+    registry = build_default_registry(
+        executor, audit_repository, catalog, policy_provider=repository
+    )
+    context = ToolContext(
+        request_id="req_missing_rls",
+        user_id=user.id,
+        username="olivia",
+        roles=["operations"],
+        scopes=["chat:ask", "metric:read", "schema:read"],
+        data_source_id=source.id,
+    )
+    with pytest.raises(PermissionDeniedError, match="coverage missing"):
+        await registry.invoke(
+            "sql_execute",
+            SqlExecuteArgs(sql="SELECT COUNT(*) AS n FROM fact_order"),
+            context,
+        )
+    blocked = await audit_repository.find_by_status("blocked")
+    assert blocked
+    assert "coverage missing" in (blocked[0].block_reason or "")
+
+
+async def test_unmasked_pii_column_is_denied(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    seeded_session: AsyncSession,
+    session_factory,  # noqa: ANN001
+) -> None:
+    operations_role = (
+        await seeded_session.execute(select(Role).where(Role.name == "operations"))
+    ).scalar_one()
+    source = (
+        await seeded_session.execute(select(DataSource).where(DataSource.name == "local_duckdb"))
+    ).scalar_one()
+    user = (
+        await seeded_session.execute(select(AppUser).where(AppUser.username == "olivia"))
+    ).scalar_one()
+    column = (
+        await seeded_session.execute(
+            select(ColumnCatalog)
+            .join(TableCatalog, TableCatalog.id == ColumnCatalog.table_id)
+            .where(
+                TableCatalog.table_name == "dim_user",
+                ColumnCatalog.column_name == "email_masked",
+            )
+        )
+    ).scalar_one()
+    policy = (
+        await seeded_session.execute(
+            select(ColumnMaskPolicy).where(
+                ColumnMaskPolicy.role_id == operations_role.id,
+                ColumnMaskPolicy.column_id == column.id,
+            )
+        )
+    ).scalar_one()
+    await seeded_session.delete(policy)
+    await seeded_session.commit()
+
+    repository = SecurityPolicyRepository(session_factory)
+    registry = build_default_registry(executor, None, catalog, policy_provider=repository)
+    context = ToolContext(
+        request_id="req_unmasked_pii",
+        user_id=user.id,
+        username="olivia",
+        roles=["operations"],
+        scopes=["chat:ask", "metric:read", "schema:read"],
+        data_source_id=source.id,
+    )
+    with pytest.raises(PermissionDeniedError, match="no masking policy"):
+        await registry.invoke(
+            "sql_execute",
+            SqlExecuteArgs(sql="SELECT email_masked FROM dim_user LIMIT 1"),
+            context,
+        )
+
+
+async def test_multiple_roles_use_strictest_masking_and_enforcement(
+    executor: ReadOnlyExecutor,
+    seeded_session: AsyncSession,
+    session_factory,  # noqa: ANN001
+) -> None:
+    source = (
+        await seeded_session.execute(select(DataSource).where(DataSource.name == "local_duckdb"))
+    ).scalar_one()
+    finance = (
+        await seeded_session.execute(select(Role).where(Role.name == "finance"))
+    ).scalar_one()
+    column = (
+        await seeded_session.execute(
+            select(ColumnCatalog)
+            .join(TableCatalog, TableCatalog.id == ColumnCatalog.table_id)
+            .where(
+                TableCatalog.table_name == "dim_user",
+                ColumnCatalog.column_name == "email_masked",
+            )
+        )
+    ).scalar_one()
+    finance.enforce_masking = True
+    seeded_session.add(
+        ColumnMaskPolicy(
+            role_id=finance.id,
+            column_id=column.id,
+            mask_type="full",
+            config={},
+        )
+    )
+    await seeded_session.commit()
+
+    repository = SecurityPolicyRepository(session_factory)
+    policy_set = await repository.load(["operations", "finance"], source.id)
+    assert policy_set.flags.enforce_masking is True
+    assert policy_set.flags.bypass_masking is False
+    email_rules = [rule for rule in policy_set.mask_rules if rule.column_name == "email_masked"]
+    assert [rule.mask_type for rule in email_rules] == ["full"]
+
+    admin_and_ops = await repository.load(["admin", "operations"], source.id)
+    assert admin_and_ops.flags.enforce_rls is True
+    assert admin_and_ops.flags.bypass_rls is False
+
+    result = executor.execute(
+        "SELECT email_masked FROM dim_user ORDER BY user_id LIMIT 1",
+        rls_rules=policy_set.rls_rules,
+        mask_rules=policy_set.mask_rules,
+        require_rls_coverage=True,
+        required_pii=policy_set.pii_columns,
+    )
+    assert result.rows == [["***"]]
+
+
+async def test_admin_masking_is_explicit_not_hard_coded(
+    executor: ReadOnlyExecutor,
+    seeded_session: AsyncSession,
+    session_factory,  # noqa: ANN001
+) -> None:
+    source = (
+        await seeded_session.execute(select(DataSource).where(DataSource.name == "local_duckdb"))
+    ).scalar_one()
+    admin = (await seeded_session.execute(select(Role).where(Role.name == "admin"))).scalar_one()
+    column = (
+        await seeded_session.execute(
+            select(ColumnCatalog)
+            .join(TableCatalog, TableCatalog.id == ColumnCatalog.table_id)
+            .where(
+                TableCatalog.table_name == "dim_user",
+                ColumnCatalog.column_name == "email_masked",
+            )
+        )
+    ).scalar_one()
+    admin.enforce_masking = True
+    admin.bypass_masking = True  # enforce flags win (deny-overrides)
+    seeded_session.add(
+        ColumnMaskPolicy(
+            role_id=admin.id,
+            column_id=column.id,
+            mask_type="full",
+            config={},
+        )
+    )
+    await seeded_session.commit()
+
+    repository = SecurityPolicyRepository(session_factory)
+    policy_set = await repository.load(["admin"], source.id)
+    assert policy_set.flags.enforce_masking is True
+    assert policy_set.flags.bypass_masking is False
+
+    result = executor.execute(
+        "SELECT email_masked FROM dim_user ORDER BY user_id LIMIT 1",
+        mask_rules=policy_set.mask_rules,
+        required_pii=policy_set.pii_columns,
+    )
+    assert result.rows == [["***"]]

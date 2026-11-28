@@ -51,3 +51,17 @@ Live permission checks:
   original (already masked) value.
 - RLS policies and column masks were seeded into PostgreSQL; the audit table
   recorded the effective, permission-scoped SQL.
+
+## Phase 3.1 security hardening
+
+- Role flags (`enforce_rls`, `enforce_masking`, explicit bypass), explicit
+  role→data-source grants and default-deny coverage are enabled.
+- `python -m app.db.security_check` reports `Security policy coverage OK` for
+  the seeded roles after a fresh PostgreSQL migration.
+- PostgreSQL checks: operations sees 1320/1800 orders, email masked to
+  `u****.com`; admin sees 1800 and the original (already masked) value.
+- Admin agent baseline after hardening: 30/30, all rates 1.0, avg 2998 ms,
+  P95 3756 ms.
+- Test suite: 152 passed, 1 skipped (PG-marked test without `POSTGRES_TEST_URL`);
+  with PostgreSQL enabled the PG security test also passes.
+- Fresh `alembic upgrade head` on an empty PostgreSQL database was verified.
