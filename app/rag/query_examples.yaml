@@ -1,0 +1,27 @@
+# Curated approved Q-SQL examples for retrieval / few-shot context.
+# Keep questions deliberately different from the smoke eval suite to avoid leakage.
+examples:
+  - question: 2025 年自然流量渠道的 GMV 是多少？
+    sql: SELECT c.channel_name, SUM(o.pay_amount) AS gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE c.channel_name = '自然流量' AND o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31' GROUP BY c.channel_name
+    explanation: 单渠道 GMV 汇总
+    roles: [admin, finance, operations, analyst]
+  - question: 2025 年上半年的订单数是多少？
+    sql: SELECT COUNT(DISTINCT order_id) AS order_count FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key >= DATE '2025-01-01' AND order_date_key < DATE '2025-07-01'
+    explanation: 按半年窗口统计订单数
+    roles: [admin, finance, operations, analyst]
+  - question: 2025 年美妆品类的退款金额是多少？
+    sql: SELECT p.category_name, SUM(r.refund_amount) AS refund_amount FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN fact_order_item i ON o.order_id = i.order_id JOIN dim_product p ON i.product_id = p.product_id WHERE p.category_name = '美妆' AND r.refund_status = 'success' GROUP BY p.category_name
+    explanation: 单品类退款金额
+    roles: [admin, finance, analyst]
+  - question: 2025 年销量最高的前 3 个商品是哪些？
+    sql: SELECT p.product_name, SUM(i.quantity) AS qty FROM fact_order_item i JOIN fact_order o ON i.order_id = o.order_id JOIN dim_product p ON i.product_id = p.product_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31' GROUP BY p.product_name ORDER BY qty DESC LIMIT 3
+    explanation: 商品销量 Top N
+    roles: [admin, operations, analyst]
+  - question: 2025 年金卡用户的客单价是多少？
+    sql: SELECT SUM(o.pay_amount) / NULLIF(COUNT(DISTINCT o.order_id), 0) AS aov FROM fact_order o JOIN dim_user u ON o.user_id = u.user_id WHERE u.user_level = '金卡' AND o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31'
+    explanation: 单用户等级客单价
+    roles: [admin, finance, operations, analyst]
+  - question: 2025 年 6 月底数码品类的可售库存是多少？
+    sql: WITH latest AS (SELECT product_id, MAX(snapshot_time) AS last_time FROM fact_inventory_snapshot WHERE snapshot_time >= TIMESTAMP '2025-06-01 00:00:00' AND snapshot_time < TIMESTAMP '2025-07-01 00:00:00' GROUP BY product_id) SELECT p.category_name, SUM(s.available_stock) AS available_stock FROM fact_inventory_snapshot s JOIN latest l ON s.product_id = l.product_id AND s.snapshot_time = l.last_time JOIN dim_product p ON s.product_id = p.product_id WHERE p.category_name = '数码' GROUP BY p.category_name
+    explanation: 单品类月末库存快照
+    roles: [admin, operations, analyst]

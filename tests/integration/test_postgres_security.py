@@ -96,3 +96,42 @@ async def test_postgres_rls_and_masking(
         assert masked.rows[0][0] == "u****.com"
     finally:
         await dispose_engine()
+
+
+async def test_postgres_rag_ingest_and_retrieval(
+    postgres_settings: Settings,
+    semantic_bundle: SemanticBundle,
+) -> None:
+    from app.rag.ingest import build_all_documents
+    from app.rag.repository import RagRepository
+    from app.rag.retrieval import load_retriever
+    from app.semantic.catalog import get_catalog
+
+    factory = get_sessionmaker(postgres_settings)
+    try:
+        async with factory() as session:
+            await seed(session, demo_password="test-password")
+            await sync_bundle(session, semantic_bundle)
+            await seed(session, demo_password="test-password")
+            await session.commit()
+            source = (
+                await session.execute(select(DataSource).where(DataSource.name == "local_duckdb"))
+            ).scalar_one()
+            documents = build_all_documents(
+                semantic_dir=SEMANTIC_DIR,
+                docs_root=PROJECT_ROOT,
+                include_docs=False,
+            )
+            stats = await RagRepository(session).ingest(documents, data_source_id=source.id)
+            await session.commit()
+            assert stats.created + stats.updated + stats.skipped == len(documents)
+            retriever = await load_retriever(session, get_catalog(SEMANTIC_DIR))
+            hits = retriever.search(
+                "GMV 口径",
+                roles=["finance"],
+                data_source_id=source.id,
+                top_k=5,
+            )
+            assert any(hit.source_type == "metric" and hit.source_id == "gmv" for hit in hits)
+    finally:
+        await dispose_engine()

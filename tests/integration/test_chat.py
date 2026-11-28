@@ -8,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import InMemoryRateLimiter
-from app.db.models import AgentRun, Conversation, Message, QueryAudit, ToolCall
+from app.db.models import AgentRun, AppUser, Conversation, DataSource, Message, QueryAudit, ToolCall
+from app.db.repositories.conversations import ConversationRepository
 from app.llm.fake import FakeLlmClient
 
 
@@ -124,6 +125,40 @@ async def test_chat_clarifies_ambiguous_time(
         assert run.status == "clarify"
 
 
+async def test_chat_refuses_out_of_domain_question(
+    api_client_factory,  # noqa: ANN001
+    seeded_session: AsyncSession,
+    auth_headers: dict[str, str],
+    session_factory,  # noqa: ANN001
+) -> None:
+    llm = FakeLlmClient(
+        [
+            {
+                "intent": "unknown",
+                "metrics": [],
+                "time_range": None,
+                "dimensions": [],
+                "needs_clarification": False,
+            }
+        ]
+    )
+    client = await api_client_factory(llm)
+    response = await client.post(
+        "/api/v1/chat",
+        json={"message": "今天天气怎么样？"},
+        headers=auth_headers,
+    )
+    body = response.text
+    assert "event: refusal" in body
+    assert "event: sql" not in body
+    assert '"status": "refused"' in body
+
+    async with session_factory() as session:
+        run = (await session.execute(select(AgentRun))).scalars().first()
+        assert run is not None
+        assert run.status == "refused"
+
+
 async def test_chat_reports_missing_llm_key(
     api_client: httpx.AsyncClient,
     seeded_session: AsyncSession,
@@ -179,3 +214,52 @@ async def test_chat_validates_message(
     )
     assert response.status_code == 400
     assert response.json()["code"] == 1001
+
+
+async def test_chat_injects_l1_history(
+    api_client_factory,  # noqa: ANN001
+    seeded_session: AsyncSession,
+    auth_headers: dict[str, str],
+    session_factory,  # noqa: ANN001
+) -> None:
+    alice = (
+        await seeded_session.execute(select(AppUser).where(AppUser.username == "alice"))
+    ).scalar_one()
+    source = (
+        await seeded_session.execute(select(DataSource).where(DataSource.name == "local_duckdb"))
+    ).scalar_one()
+    conversations = ConversationRepository(session_factory)
+    conversation = await conversations.get_or_create(
+        user_id=alice.id,
+        conversation_id=None,
+        data_source_id=source.id,
+        title="历史会话",
+    )
+    await conversations.add_message(conversation.id, role="user", content="上一轮问的是渠道 GMV")
+    await conversations.add_message(
+        conversation.id, role="assistant", content="上一轮结论：广告渠道下降"
+    )
+
+    llm = FakeLlmClient(
+        [
+            _intent_response(metrics=["order_count"], start="2025-01-01", end="2025-12-31"),
+            {
+                "sql": (
+                    "SELECT COUNT(DISTINCT order_id) AS order_count FROM fact_order "
+                    "WHERE order_status <> 'cancelled' "
+                    "AND order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31'"
+                )
+            },
+        ]
+    )
+    client = await api_client_factory(llm)
+    response = await client.post(
+        "/api/v1/chat",
+        json={"message": "那订单数呢？", "conversation_id": str(conversation.id)},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    assert "event: table" in response.text
+    intent_prompt = llm.calls[0][1].content
+    assert "上一轮问的是渠道 GMV" in intent_prompt
+    assert "上一轮结论：广告渠道下降" in intent_prompt

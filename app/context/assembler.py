@@ -1,16 +1,16 @@
-"""Deterministic context assembly: metrics, schema, glossary and citations.
-
-Phase 2 uses keyword retrieval over the semantic layer; vectors arrive in Phase 4.
-"""
+"""Deterministic, budget-aware context assembly for the single agent."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 from app.context.models import AssembledContext, ContextEvidence
 from app.context.prompts import PROMPT_VERSION, render_metrics
 from app.core.auth import UserContext
 from app.core.config import Settings
+from app.memory.models import MemorySnippet
+from app.rag.retrieval import RagHit
 from app.semantic.catalog import SemanticCatalog
 from app.semantic.models import GlossaryTermSpec, MetricSpec, TableSpec
 
@@ -52,19 +52,58 @@ def _render_glossary(terms: Iterable[GlossaryTermSpec]) -> str:
     )
 
 
+def _render_history(history: Sequence[dict[str, Any]] | None) -> str:
+    if not history:
+        return ""
+    lines = []
+    for message in history[-6:]:
+        content = str(message.get("content", "")).replace("\n", " ")[:300]
+        lines.append(f"- {message.get('role', 'user')}: {content}")
+    return "\n".join(lines)
+
+
+def _render_memories(memories: Sequence[MemorySnippet] | None) -> str:
+    if not memories:
+        return ""
+    return "\n".join(
+        f"- [{memory.scope}/{memory.memory_type}] {memory.content}" for memory in memories[:6]
+    )
+
+
+def _render_rag(hits: Sequence[RagHit] | None, *, limit: int = 5) -> str:
+    if not hits:
+        return ""
+    lines = []
+    for hit in hits[:limit]:
+        snippet = hit.text.replace("\n", " ")[:400]
+        section = f" / {hit.section}" if hit.section else ""
+        lines.append(f"- [{hit.source_type}] {hit.title}{section}: {snippet}")
+    return "\n".join(lines)
+
+
 class ContextAssembler:
-    """Builds the minimal, role-filtered context for one question."""
+    """Builds role-filtered context with hard budget trimming.
+
+    Priority (first to drop): history -> memory -> RAG extras -> glossary ->
+    schema. Metric definitions and permission/time facts are never dropped.
+    """
 
     def __init__(self, catalog: SemanticCatalog, settings: Settings) -> None:
         self.catalog = catalog
         self.settings = settings
 
-    def assemble(self, question: str, user: UserContext) -> AssembledContext:
+    def assemble(
+        self,
+        question: str,
+        user: UserContext,
+        *,
+        history: Sequence[dict[str, Any]] | None = None,
+        memories: Sequence[MemorySnippet] | None = None,
+        rag_hits: Sequence[RagHit] | None = None,
+    ) -> AssembledContext:
         accessible: dict[str, MetricSpec] = self.catalog.accessible_metrics(user.roles)
         selected = self.catalog.search_metrics(question, user.roles, top_k=6)
 
-        # Generation may need neighbouring facts (e.g. item -> order -> channel),
-        # so expose tables for all accessible metrics, not only the top matches.
         tables = self.catalog.related_tables(list(accessible)) or sorted(
             self.catalog.bundle.warehouse.tables
         )
@@ -93,27 +132,80 @@ class ContextAssembler:
                     score=1,
                 )
             )
+        for hit in (rag_hits or [])[:5]:
+            citations.append(
+                ContextEvidence(
+                    source_type=hit.source_type,
+                    source_id=hit.source_id,
+                    title=hit.title,
+                    snippet=hit.text[:300],
+                    score=hit.score,
+                )
+            )
+        for memory in memories or []:
+            citations.append(
+                ContextEvidence(
+                    source_type="memory",
+                    source_id=str(memory.id),
+                    title=f"{memory.scope} memory",
+                    snippet=memory.content[:300],
+                    score=0,
+                )
+            )
 
         metric_text = render_metrics(accessible)
         schema_text = _render_schema(schema)
         joins_text = _render_joins(self.catalog, tables)
         glossary_text = _render_glossary(glossary)
+        history_text = _render_history(history)
+        memory_text = _render_memories(memories)
+        rag_text = _render_rag(rag_hits)
         budget = self.settings.context_token_budget
-        token_estimate = estimate_tokens(
-            question + metric_text + schema_text + joins_text + glossary_text
-        )
         warnings: list[str] = []
-        if token_estimate > budget:
+
+        def _estimate() -> int:
+            return estimate_tokens(
+                question
+                + metric_text
+                + schema_text
+                + joins_text
+                + glossary_text
+                + history_text
+                + memory_text
+                + rag_text
+            )
+
+        token_estimate = _estimate()
+        if token_estimate > budget and history_text:
+            history_text = ""
+            warnings.append("history dropped to fit context budget")
+            token_estimate = _estimate()
+        if token_estimate > budget and memory_text:
+            memory_text = ""
+            warnings.append("memory dropped to fit context budget")
+            token_estimate = _estimate()
+        if token_estimate > budget and rag_text:
+            rag_text = _render_rag(rag_hits, limit=2)
+            warnings.append("RAG evidence truncated to fit context budget")
+            token_estimate = _estimate()
+        if token_estimate > budget and glossary_text:
             glossary_text = ""
             warnings.append("glossary dropped to fit context budget")
-            token_estimate = estimate_tokens(question + metric_text + schema_text + joins_text)
+            token_estimate = _estimate()
         if token_estimate > budget:
             allowed_chars = max(
-                1000, budget * 2 - len(question) - len(metric_text) - len(joins_text)
+                1000,
+                budget * 2
+                - len(question)
+                - len(metric_text)
+                - len(joins_text)
+                - len(history_text)
+                - len(memory_text)
+                - len(rag_text),
             )
             schema_text = schema_text[:allowed_chars]
             warnings.append("schema truncated to fit context budget")
-            token_estimate = estimate_tokens(question + metric_text + schema_text + joins_text)
+            token_estimate = _estimate()
 
         return AssembledContext(
             question=question,
@@ -125,6 +217,9 @@ class ContextAssembler:
             schema_text=schema_text,
             joins_text=joins_text,
             glossary_text=glossary_text,
+            history_text=history_text,
+            memory_text=memory_text,
+            rag_text=rag_text,
             citations=citations,
             token_estimate=token_estimate,
             prompt_version=PROMPT_VERSION,
@@ -159,6 +254,16 @@ class ContextAssembler:
         metric_text = render_metrics(chosen)
         schema_text = _render_schema(schema)
         joins_text = _render_joins(self.catalog, tables)
+        token_estimate = estimate_tokens(
+            context.question
+            + metric_text
+            + schema_text
+            + joins_text
+            + context.glossary_text
+            + context.history_text
+            + context.memory_text
+            + context.rag_text
+        )
         return context.model_copy(
             update={
                 "metrics": chosen,
@@ -167,8 +272,6 @@ class ContextAssembler:
                 "schema_text": schema_text,
                 "joins_text": joins_text,
                 "citations": citations,
-                "token_estimate": estimate_tokens(
-                    context.question + metric_text + schema_text + joins_text
-                ),
+                "token_estimate": token_estimate,
             }
         )

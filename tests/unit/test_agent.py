@@ -260,3 +260,27 @@ async def test_agent_reports_missing_llm_config(
     assert outcome.error is not None
     assert outcome.error.code == 3001
     assert "error" in [event.event for event in events]
+
+
+async def test_agent_refuses_without_evidence(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    llm = FakeLlmClient(
+        [
+            {
+                "intent": "unknown",
+                "metrics": [],
+                "time_range": None,
+                "dimensions": [],
+                "needs_clarification": False,
+            }
+        ]
+    )
+    outcome, events = await _run(_runner(llm, executor, catalog, app_settings), "今天天气怎么样？")
+    assert outcome.status == "refused"
+    assert outcome.refusal is not None
+    assert "依据" in outcome.refusal.reason
+    assert "refusal" in [event.event for event in events]
+    assert "sql" not in [event.event for event in events]

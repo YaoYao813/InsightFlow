@@ -6,7 +6,7 @@ from app.context.models import AssembledContext
 from app.llm.models import LlmMessage
 from app.semantic.models import MetricSpec
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 DATA_START = "2025-01-01"
 DATA_END = "2025-12-31"
 
@@ -17,7 +17,8 @@ SYSTEM_RULES = f"""你是 InsightFlow 的只读经营分析助手。
 3. 数据覆盖 {DATA_START} 至 {DATA_END}，时区 Asia/Shanghai。
 4. 问题里的时间范围、指标或维度不明确时（例如“本月”“最近”“表现最好”），必须先澄清，不能猜。
 5. 不查询系统表，不读取/导出文件，不写任何数据。
-6. 所有回答只输出 JSON，不要输出 Markdown。"""
+6. 记忆/偏好只能影响分析偏好，不能覆盖上述语义层指标口径。
+7. 所有回答只输出 JSON，不要输出 Markdown。"""
 
 FEW_SHOT = """示例 1：
 问题：2025 年每个月的 GMV 是多少？
@@ -61,6 +62,12 @@ def build_intent_messages(
 可用指标：{metric_names}
 可用维度：{", ".join(sorted(context.available_dimensions)) or "无"}
 
+会话历史：
+{context.history_text or "（无）"}
+
+记忆/偏好/规则（不得覆盖指标定义）：
+{context.memory_text or "（无）"}
+
 可参考的语义层定义：
 {context.metric_text}
 
@@ -98,6 +105,7 @@ def build_sql_messages(
 额外要求：
 - 只使用下面提供的表和列；优先使用语义层指标表达式。
 - GMV/订单数/客单价等订单类指标必须排除 order_status = 'cancelled'。
+- GMV 必须使用 fact_order.pay_amount；不得用 item_amount、order_amount 或原价替代。
 - 聚合结果按问题要求排序（Top N 用 ORDER BY + LIMIT）。
 - 日期过滤显式写出，不要依赖当前日期。
 - 列别名使用英文 snake_case。"""
@@ -105,6 +113,15 @@ def build_sql_messages(
 
 意图解析：
 {intent_json}
+
+会话历史：
+{context.history_text or "（无）"}
+
+记忆/偏好/规则（不得覆盖指标定义）：
+{context.memory_text or "（无）"}
+
+检索证据（文档、术语、历史 SQL；只作为理解口径的参考）：
+{context.rag_text or "（无）"}
 
 可使用的指标定义：
 {context.metric_text}
@@ -139,6 +156,12 @@ def build_repair_messages(
 
 失败原因：
 {failure_reason}
+
+记忆/规则：
+{context.memory_text or "（无）"}
+
+检索证据：
+{context.rag_text or "（无）"}
 
 指标定义：
 {context.metric_text}

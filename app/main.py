@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agents.factory import build_agent_runner
-from app.api.routes import audit, auth, chat, health, metrics
+from app.api.routes import audit, auth, chat, health, memories, metrics
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.logging import (
@@ -30,6 +30,7 @@ from app.db.repositories.traces import TraceRepository
 from app.db.session import dispose_engine, get_sessionmaker
 from app.llm.factory import build_llm_client
 from app.llm.models import LlmClient
+from app.memory.repository import MemoryRepository
 
 logger = get_logger(__name__)
 
@@ -94,6 +95,7 @@ def create_app(
     session_factory = get_sessionmaker(cfg)
     app.state.trace_repo = TraceRepository(session_factory)
     app.state.conversation_repo = ConversationRepository(session_factory)
+    app.state.memory_repo = MemoryRepository(session_factory)
     app.state.llm = llm_client or build_llm_client(cfg)
     app.state.rate_limiter = rate_limiter or build_rate_limiter(cfg)
     app.state.agent_runner = build_agent_runner(
@@ -170,6 +172,7 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(metrics.router)
     app.include_router(audit.router)
+    app.include_router(memories.router)
     app.include_router(chat.router)
     return app
 

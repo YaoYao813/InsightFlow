@@ -418,6 +418,45 @@ class MemoryCandidate(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
 
 
 # ---------------------------------------------------------------------------
+# RAG knowledge base
+# ---------------------------------------------------------------------------
+
+
+class RagDocument(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "rag_document"
+    __table_args__ = (
+        UniqueConstraint("source_type", "source_id", "version", name="uq_rag_document_source"),
+    )
+
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    data_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("data_source.id", ondelete="SET NULL")
+    )
+    access_roles: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    version: Mapped[str] = mapped_column(String(16), nullable=False, default="v1")
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class RagChunk(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+    __tablename__ = "rag_chunk"
+    __table_args__ = (
+        UniqueConstraint("document_id", "ordinal", name="uq_rag_chunk_ordinal"),
+        Index("idx_rag_chunk_document", "document_id"),
+    )
+
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("rag_document.id", ondelete="CASCADE"), nullable=False
+    )
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    token_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    chunk_metadata: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSONType)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+# ---------------------------------------------------------------------------
 # Evaluation
 # ---------------------------------------------------------------------------
 

@@ -98,3 +98,21 @@ class ConversationRepository:
                 .limit(limit)
             )
             return list(result.scalars())
+
+    async def recent_messages(
+        self,
+        conversation_id: uuid.UUID,
+        *,
+        limit: int = 6,
+    ) -> list[Message]:
+        """L1 memory: latest turns in chronological order."""
+        from sqlalchemy import select
+
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(Message)
+                .where(Message.conversation_id == conversation_id)
+                .order_by(Message.created_at.desc())
+                .limit(limit)
+            )
+            return list(reversed(list(result.scalars())))

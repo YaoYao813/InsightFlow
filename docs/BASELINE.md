@@ -65,3 +65,18 @@ Live permission checks:
 - Test suite: 152 passed, 1 skipped (PG-marked test without `POSTGRES_TEST_URL`);
   with PostgreSQL enabled the PG security test also passes.
 - Fresh `alembic upgrade head` on an empty PostgreSQL database was verified.
+
+## Phase 4A RAG and memory
+
+- Prompt v2, BM25 RAG (177 chunks at run time), admin org memory.
+- Admin agent baseline: 30/30, all rates 1.0, avg 5941 ms, P95 7334 ms.
+- RAG corpus excludes `TEST_PLAN.md`, `docs/BASELINE.md`, API examples and README;
+  curated Q-SQL examples are deliberately different from smoke questions.
+- RAG Recall@5 test: 12 business questions, threshold 0.9 (passes).
+- PostgreSQL after ingest: 47 documents / 178 chunks (metrics, glossary, schema,
+  docs, Q-SQL); alice recalls 2 memories (1 user + 1 org), admin 1 org memory.
+- Test suite: 176 passed, 2 skipped (PG-marked without `POSTGRES_TEST_URL`);
+  with PostgreSQL enabled both PG security/RAG tests pass.
+- Retrieval latency/prompt size increase is visible; latency optimization remains open.
+- A no-RAG/no-memory comparison run was cancelled after the provider became
+  abnormally slow; the prior Phase 3.1 prompt-v1 baseline was 30/30 at ~3.0 s avg.

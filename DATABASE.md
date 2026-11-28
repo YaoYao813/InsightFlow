@@ -381,6 +381,39 @@ erDiagram
 
 ---
 
+### 3.5.1 RAG 知识库
+
+#### `rag_document`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | UUID | PK | |
+| `source_type` | VARCHAR(32) | NOT NULL | metric/glossary/schema/doc/query_example |
+| `source_id` | VARCHAR(128) | NOT NULL | 来源 ID |
+| `title` | VARCHAR(255) | NOT NULL | 标题 |
+| `data_source_id` | UUID | FK data_source(id) | 数据源隔离 |
+| `access_roles` | JSONB | NOT NULL | 可见角色 |
+| `version` | VARCHAR(16) | NOT NULL | 版本 |
+| `content_hash` | VARCHAR(64) | NOT NULL | 增量去重 |
+| `created_at/updated_at` | TIMESTAMPTZ | NOT NULL | |
+
+唯一约束：`(source_type, source_id, version)`。
+
+#### `rag_chunk`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | UUID | PK | |
+| `document_id` | UUID | FK rag_document(id) | |
+| `ordinal` | INTEGER | NOT NULL | 文档内顺序 |
+| `text` | TEXT | NOT NULL | chunk 文本 |
+| `token_count` | INTEGER | NOT NULL | 估算 token |
+| `metadata` | JSONB | | section/breadcrumb 等 |
+| `content_hash` | VARCHAR(64) | NOT NULL | |
+| `created_at` | TIMESTAMPTZ | NOT NULL | |
+
+唯一约束：`(document_id, ordinal)`。
+
 ### 3.6 评测
 
 #### `eval_suite`

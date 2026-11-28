@@ -23,6 +23,7 @@ from app.agents.models import (
     AgentOutcome,
     Clarification,
     IntentResult,
+    Refusal,
     TimeRange,
 )
 from app.context.assembler import ContextAssembler
@@ -38,6 +39,8 @@ from app.core.errors import AppError, LlmError, ToolError
 from app.core.logging import get_logger
 from app.graph.state import AgentState
 from app.llm.models import LlmClient, LlmResponse, parse_json_object
+from app.memory.models import MemorySnippet
+from app.rag.retrieval import RagHit, RagRetriever
 from app.semantic.catalog import SemanticCatalog
 from app.sql.executor import ReadOnlyExecutor
 from app.tools.registry import ToolContext, ToolRegistry
@@ -171,12 +174,18 @@ class _AgentRun:
         conversation_id: str | None,
         agent_run_id: uuid.UUID | None,
         data_source_id: uuid.UUID | None,
+        retriever: RagRetriever | None = None,
+        history: list[dict[str, Any]] | None = None,
+        memories: list[MemorySnippet] | None = None,
     ) -> None:
         self.runner = runner
         self.question = question
         self.user = user
         self.emit = emit
         self.request_id = request_id
+        self.retriever = retriever
+        self.history = history or []
+        self.memories = memories or []
         self.tool_context = ToolContext(
             request_id=request_id,
             user_id=user.id,
@@ -279,8 +288,22 @@ class _AgentRun:
     # -- nodes ---------------------------------------------------------
 
     async def _assemble_context(self, state: AgentState) -> dict[str, Any]:
-        await self.status("retrieving", "正在检索指标、术语与表结构")
-        context = self.runner.assembler.assemble(self.question, self.user)
+        await self.status("retrieving", "正在检索指标、术语、文档与表结构")
+        rag_hits: list[RagHit] = []
+        if self.retriever is not None:
+            rag_hits = self.retriever.search(
+                self.question,
+                roles=self.user.roles,
+                data_source_id=self.tool_context.data_source_id,
+                top_k=8,
+            )
+        context = self.runner.assembler.assemble(
+            self.question,
+            self.user,
+            history=self.history,
+            memories=self.memories,
+            rag_hits=rag_hits,
+        )
         try:
             await self.call_tool(
                 "semantic_search",
@@ -290,7 +313,7 @@ class _AgentRun:
         except AppError:
             # Keyword search is advisory; context assembly already succeeded.
             pass
-        return {"context": context}
+        return {"context": context, "rag_hits": rag_hits}
 
     async def _understand_intent(self, state: AgentState) -> dict[str, Any]:
         await self.status("planning", "正在理解问题与时间范围", step=1)
@@ -302,7 +325,18 @@ class _AgentRun:
         parsed = IntentResult.model_validate(parse_json_object(response.content))
         intent = self._normalize_intent(parsed, context)
         update: dict[str, Any] = {"intent": intent, **self._usage(state, response)}
-        if intent.needs_clarification:
+        if not intent.metrics and not self._has_rag_evidence(state):
+            refusal = Refusal(
+                reason=("没有找到与这个问题相关的指标、表或业务文档依据，无法生成可信的只读查询。"),
+                suggestions=[
+                    "请说明要看的指标（如 GMV、订单数、退款率、库存）",
+                    "数据覆盖 2025-01-01 至 2025-12-31",
+                    "可用的分析维度包括渠道、品类、用户等级、区域等",
+                ],
+            )
+            update["refusal"] = refusal
+            await self.status("refusing", "证据不足，拒绝生成查询")
+        elif intent.needs_clarification:
             clarification = Clarification(
                 question=intent.clarification_question or "请补充更明确的时间范围或指标。",
                 options=intent.clarification_options,
@@ -315,6 +349,12 @@ class _AgentRun:
                 f"已识别意图：{_INTENT_LABELS.get(intent.intent, intent.intent)}",
             )
         return update
+
+    def _has_rag_evidence(self, state: AgentState) -> bool:
+        return any(
+            hit.score > 0 and hit.source_type in {"metric", "glossary", "schema", "query_example"}
+            for hit in state.get("rag_hits", [])
+        )
 
     def _normalize_intent(self, intent: IntentResult, context: Any) -> IntentResult:
         name_map: dict[str, str] = {}
@@ -361,7 +401,7 @@ class _AgentRun:
             clarification_question = None
             options = []
 
-        if time_range is None and not needs_clarification:
+        if time_range is None and not needs_clarification and metrics:
             needs_clarification = True
             clarification_question = "请指定时间范围。数据覆盖 2025-01-01 至 2025-12-31。"
             options = options or ["2025 全年", "2025 年 12 月", "其他（请说明）"]
@@ -406,6 +446,15 @@ class _AgentRun:
         )
         await self.emit(AgentEvent(event="clarify", data=clarification.model_dump(mode="json")))
         return {"answer": clarification.question}
+
+    async def _refuse(self, state: AgentState) -> dict[str, Any]:
+        refusal = state.get("refusal") or Refusal(reason="没有找到足够的依据来回答这个问题。")
+        await self.emit(AgentEvent(event="refusal", data=refusal.model_dump(mode="json")))
+        context = state.get("context")
+        return {
+            "answer": refusal.reason,
+            "citations": context.citations if context is not None else [],
+        }
 
     async def _retrieve_semantics(self, state: AgentState) -> dict[str, Any]:
         context: Any = state["context"]
@@ -626,6 +675,7 @@ class _AgentRun:
             "understand_intent", self._wrapped("understand_intent", self._understand_intent)
         )
         builder.add_node("clarify", self._wrapped("clarify", self._clarify))
+        builder.add_node("refuse", self._wrapped("refuse", self._refuse))
         builder.add_node(
             "retrieve_semantics", self._wrapped("retrieve_semantics", self._retrieve_semantics)
         )
@@ -645,7 +695,12 @@ class _AgentRun:
         builder.add_conditional_edges(
             "understand_intent",
             self._route_after_understand,
-            {"clarify": "clarify", "retrieve": "retrieve_semantics", "end": END},
+            {
+                "clarify": "clarify",
+                "refuse": "refuse",
+                "retrieve": "retrieve_semantics",
+                "end": END,
+            },
         )
         builder.add_conditional_edges(
             "retrieve_semantics",
@@ -679,6 +734,7 @@ class _AgentRun:
         )
         builder.add_edge("report", END)
         builder.add_edge("clarify", END)
+        builder.add_edge("refuse", END)
         return builder.compile()
 
     def _route_continue(self, state: AgentState) -> str:
@@ -687,6 +743,8 @@ class _AgentRun:
     def _route_after_understand(self, state: AgentState) -> str:
         if state.get("error"):
             return "end"
+        if state.get("refusal"):
+            return "refuse"
         if state.get("clarification"):
             return "clarify"
         return "retrieve"
@@ -712,10 +770,13 @@ class _AgentRun:
     def outcome(self, state: AgentState, *, latency_ms: int) -> AgentOutcome:
         error = state.get("error")
         clarification = state.get("clarification")
+        refusal = state.get("refusal")
         answer = state.get("answer")
         result = state.get("query_result")
         if error is not None:
             status = "error"
+        elif refusal is not None:
+            status = "refused"
         elif clarification is not None:
             status = "clarify"
         elif answer is not None:
@@ -727,6 +788,7 @@ class _AgentRun:
             status=status,
             answer=answer,
             clarification=clarification,
+            refusal=refusal,
             error=error,
             sql=state.get("validated_sql") or state.get("candidate_sql"),
             tables=list(state.get("tables") or []),
@@ -781,6 +843,9 @@ class SingleAgentRunner:
         conversation_id: str | None = None,
         agent_run_id: uuid.UUID | None = None,
         data_source_id: uuid.UUID | None = None,
+        retriever: RagRetriever | None = None,
+        history: list[dict[str, Any]] | None = None,
+        memories: list[MemorySnippet] | None = None,
         emit: EventEmitter | None = None,
     ) -> AgentOutcome:
         started = time.perf_counter()
@@ -793,6 +858,9 @@ class SingleAgentRunner:
             conversation_id=conversation_id,
             agent_run_id=agent_run_id,
             data_source_id=data_source_id,
+            retriever=retriever,
+            history=history,
+            memories=memories,
         )
         graph = run.build_graph()
         final: AgentState = await graph.ainvoke(

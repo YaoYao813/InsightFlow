@@ -24,6 +24,8 @@ from app.core.errors import (
 from app.core.logging import get_logger
 from app.core.schemas import BaseSchema
 from app.db.models import DataSource
+from app.rag.retrieval import load_retriever
+from app.semantic.catalog import get_catalog
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["chat"])
@@ -41,6 +43,8 @@ def _sse(event: str, data: dict[str, Any]) -> str:
 
 
 def _assistant_content(outcome: AgentOutcome) -> str:
+    if outcome.status == "refused" and outcome.refusal is not None:
+        return outcome.refusal.reason
     if outcome.status == "clarify" and outcome.clarification is not None:
         return outcome.clarification.question
     if outcome.status == "error" and outcome.error is not None:
@@ -64,11 +68,14 @@ async def _persist_outcome(
             content=content,
             tokens=outcome.prompt_tokens + outcome.completion_tokens,
         )
+    status = {
+        "success": "success",
+        "clarify": "clarify",
+        "refused": "refused",
+    }.get(outcome.status, "failed")
     await trace_repo.finish_agent_run(
         run_id,
-        status="success"
-        if outcome.status == "success"
-        else ("clarify" if outcome.status == "clarify" else "failed"),
+        status=status,
         answer=outcome.answer,
         error=outcome.error.message if outcome.error else None,
         latency_ms=outcome.latency_ms,
@@ -128,6 +135,18 @@ async def chat(
         question=payload.message,
         model=settings.llm_model,
     )
+    history_rows = await conversation_repo.recent_messages(conversation.id, limit=6)
+    history = [{"role": message.role, "content": message.content} for message in history_rows]
+    try:
+        memories = await request.app.state.memory_repo.active_for_user(user.id)
+    except Exception:  # noqa: BLE001 - memory is an enhancement
+        logger.warning("failed to load memories", exc_info=True)
+        memories = []
+    try:
+        retriever = await load_retriever(session, get_catalog(settings.semantic_dir))
+    except Exception:  # noqa: BLE001 - RAG is an enhancement; chat still works
+        logger.warning("failed to load RAG index", exc_info=True)
+        retriever = None
     await conversation_repo.add_message(conversation.id, role="user", content=payload.message)
 
     queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
@@ -146,6 +165,9 @@ async def chat(
                 conversation_id=str(conversation.id),
                 agent_run_id=run_id,
                 data_source_id=data_source.id,
+                retriever=retriever,
+                history=history,
+                memories=memories,
                 emit=emit,
             )
         except asyncio.CancelledError:

@@ -28,11 +28,20 @@ from app.evals.report import write_report
 from app.evals.runner import EvalRunner
 from app.evals.suite_io import load_suite
 from app.llm.factory import build_llm_client
+from app.memory.repository import MemoryRepository
+from app.rag.retrieval import load_retriever
+from app.semantic.catalog import get_catalog
 from app.sql.executor import ReadOnlyExecutor
 from app.sql.policies import get_default_guard_policy
 
 
-async def _run_agent_suite(settings: Settings, suite: EvalSuiteSpec) -> EvalReport:
+async def _run_agent_suite(
+    settings: Settings,
+    suite: EvalSuiteSpec,
+    *,
+    use_rag: bool = True,
+    use_memory: bool = True,
+) -> EvalReport:
     """Load the seeded admin user so audit rows satisfy user FKs."""
     factory = get_sessionmaker(settings)
     async with factory() as session:
@@ -64,9 +73,21 @@ async def _run_agent_suite(settings: Settings, suite: EvalSuiteSpec) -> EvalRepo
         scopes=scopes,
         data_sources=sources,
     )
+    retriever = None
+    if use_rag:
+        async with factory() as session:
+            retriever = await load_retriever(session, get_catalog(settings.semantic_dir))
+    memories = []
+    if use_memory:
+        memories = await MemoryRepository(factory).active_for_user(eval_user.id, org_id="default")
     agent: SingleAgentRunner = build_agent_runner(settings, llm=build_llm_client(settings))
     try:
-        return await AgentEvalRunner(agent, eval_user).run_suite(suite)
+        return await AgentEvalRunner(
+            agent,
+            eval_user,
+            retriever=retriever,
+            memories=memories,
+        ).run_suite(suite)
     finally:
         await dispose_engine()
 
@@ -79,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report-dir", type=Path, default=None)
     parser.add_argument("--no-report", action="store_true")
     parser.add_argument("--mode", choices=["gold", "agent"], default="gold")
+    parser.add_argument("--no-rag", action="store_true", help="disable retrieval evidence")
+    parser.add_argument("--no-memory", action="store_true", help="disable memory recall")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -95,7 +118,14 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            report = asyncio.run(_run_agent_suite(settings, suite))
+            report = asyncio.run(
+                _run_agent_suite(
+                    settings,
+                    suite,
+                    use_rag=not args.no_rag,
+                    use_memory=not args.no_memory,
+                )
+            )
         else:
             executor = ReadOnlyExecutor(
                 settings.duckdb_path,

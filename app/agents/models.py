@@ -11,7 +11,7 @@ from app.context.models import ContextEvidence
 from app.core.schemas import BaseSchema
 from app.sql.executor import ColumnMeta
 
-AgentStatus = Literal["success", "clarify", "error"]
+AgentStatus = Literal["success", "clarify", "refused", "error"]
 AgentEventType = Literal[
     "status",
     "tool_call",
@@ -20,6 +20,7 @@ AgentEventType = Literal[
     "citation",
     "message",
     "clarify",
+    "refusal",
     "error",
 ]
 IntentName = Literal["metric_query", "trend", "ranking", "comparison", "detail", "unknown"]
@@ -55,6 +56,11 @@ class Clarification(BaseSchema):
     options: list[str] = Field(default_factory=list)
 
 
+class Refusal(BaseSchema):
+    reason: str
+    suggestions: list[str] = Field(default_factory=list)
+
+
 class AgentErrorInfo(BaseSchema):
     code: int = 5000
     message: str = "internal error"
@@ -71,6 +77,7 @@ class AgentOutcome(BaseSchema):
     status: AgentStatus
     answer: str | None = None
     clarification: Clarification | None = None
+    refusal: Refusal | None = None
     error: AgentErrorInfo | None = None
     sql: str | None = None
     tables: list[str] = Field(default_factory=list)

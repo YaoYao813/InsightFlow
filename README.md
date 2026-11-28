@@ -4,12 +4,12 @@
 
 > InsightFlow 只读分析。它不写 FlashMall OLTP、不建活动、不调库存、不进入秒杀主链路。
 
-文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Phase 2 baseline](docs/BASELINE.md) · [Security model](docs/SECURITY.md)
+文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Phase 2 baseline](docs/BASELINE.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md)
 
 ## 当前阶段
 
-Phase 0–3.1：语义层、SQL 治理、单 Agent NL2SQL、JWT 认证、RBAC、默认拒绝的 RLS/脱敏覆盖、数据源授权、查询审计、限流与评测。
-未实现：RAG/向量检索、多 Agent、长期记忆、前端。
+Phase 0–4A：语义层、SQL 治理、单 Agent NL2SQL、认证/RBAC/RLS/脱敏、关键词 RAG、ContextAssembler v2、显式拒答、L1–L3 记忆、审计与评测。
+未实现：向量检索（Chroma 预留）、多 Agent、L4 向量记忆、前端。
 
 ## 快速开始
 
@@ -32,6 +32,8 @@ python -m app.semantic.loader --validate --sync
 python -m app.db.init --seed-only
 # 默认拒绝校验：表/列没有策略会失败
 python -m app.db.security_check
+# 关键词 RAG 语料（指标/术语/Schema/文档/已批准 Q-SQL）
+python -m app.rag.ingest
 python -m app.data.build_warehouse
 
 # 运行 API

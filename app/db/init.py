@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import secrets
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +25,7 @@ from app.db.models import (
     ColumnCatalog,
     ColumnMaskPolicy,
     DataSource,
+    MemoryItem,
     RlsPolicy,
     Role,
     RoleDataSource,
@@ -97,6 +99,7 @@ async def seed(
         "rls_policies": 0,
         "column_masks": 0,
         "role_data_sources": 0,
+        "memory_items": 0,
     }
     result = SeedResult(counts=created)
 
@@ -117,6 +120,7 @@ async def seed(
         role.bypass_masking = bool(spec.get("bypass_masking", False))
         role_by_name[name] = role
 
+    user_by_name: dict[str, AppUser] = {}
     for username, display_name, role_names in SEED_USERS:
         user = (
             await session.execute(select(AppUser).where(AppUser.username == username))
@@ -126,6 +130,7 @@ async def seed(
             session.add(user)
             await session.flush()
             created["users"] += 1
+        user_by_name[username] = user
         if not user.password_hash:
             password = demo_password or secrets.token_urlsafe(9)
             user.password_hash = hash_password(password)
@@ -162,9 +167,60 @@ async def seed(
     )
     created["column_masks"] = await _seed_operations_masks(session, role_by_name["operations"])
     created["role_data_sources"] = await _seed_role_data_sources(session, role_by_name, source.id)
+    created["memory_items"] = await _seed_demo_memories(
+        session, user_by_name["admin"], user_by_name["alice"]
+    )
 
     await session.commit()
     return result
+
+
+async def _seed_demo_memories(
+    session: AsyncSession,
+    admin: AppUser,
+    alice: AppUser,
+) -> int:
+    """L3 organization rule + L2 user preference, already approved."""
+    seeds = [
+        {
+            "scope": "org",
+            "owner_user_id": None,
+            "org_id": "default",
+            "memory_type": "metric_rule",
+            "content": "退款率按退款时间归属；GMV 排除取消订单。",
+        },
+        {
+            "scope": "user",
+            "owner_user_id": alice.id,
+            "org_id": None,
+            "memory_type": "preference",
+            "content": "用户偏好按渠道维度进行经营分析。",
+        },
+    ]
+    created = 0
+    for seed_data in seeds:
+        existing = (
+            await session.execute(
+                select(MemoryItem).where(
+                    MemoryItem.scope == seed_data["scope"],
+                    MemoryItem.owner_user_id == seed_data["owner_user_id"],
+                    MemoryItem.content == seed_data["content"],
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            session.add(
+                MemoryItem(
+                    **seed_data,
+                    source="seed",
+                    confidence=1,
+                    status="active",
+                    approved_by=admin.id,
+                    approved_at=datetime.now(UTC),
+                )
+            )
+            created += 1
+    return created
 
 
 async def _seed_role_data_sources(

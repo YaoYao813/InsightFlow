@@ -279,6 +279,18 @@ data: {
 }
 ```
 
+#### `refusal`
+
+```text
+event: refusal
+data: {
+  "reason": "没有找到与这个问题相关的指标、表或业务文档依据，无法生成可信的只读查询。",
+  "suggestions": ["请说明要看的指标", "数据覆盖 2025 年"]
+}
+```
+
+拒答与澄清、空结果是不同状态：`clarify` 需要用户补充，`refused` 表示超出可回答范围，执行成功但 0 行仍是正常回答。
+
 #### `error`
 
 ```text
@@ -304,6 +316,7 @@ data: {
 ```
 
 > Phase 3：工具执行前按角色注入 RLS，并按列策略改写脱敏表达式；`query_audit` 记录改写后的 SQL。
+> Phase 4A：上下文加入 BM25 检索证据、L1 会话历史与 L2/L3 记忆；证据不足时返回 `refusal`。
 
 **SSE 规则：**
 
@@ -628,6 +641,8 @@ Query：`user_id`、`status`（allowed/blocked/error/timeout）、`from`、`to`�
 ---
 
 ## 8. 记忆接口
+
+> Phase 4A 已实现 L2/L3 记忆读取、候选审批/拒绝与用户撤销；候选未审批前不参与召回。
 
 ### `GET /api/v1/memories`
 
