@@ -12,6 +12,10 @@ data/*.duckdb.wal
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/chroma
+data/*.log
+data/*.bin
+data/fastembed_cache
 app/evals/reports
 logs
 tests

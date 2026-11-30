@@ -4,19 +4,19 @@
 
 > InsightFlow 只读分析。它不写 FlashMall OLTP、不建活动、不调库存、不进入秒杀主链路。
 
-文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Phase 2 baseline](docs/BASELINE.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md)
+文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Phase 2 baseline](docs/BASELINE.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md) · [Phase 4B](docs/PHASE4B.md)
 
 ## 当前阶段
 
-Phase 0–4A：语义层、SQL 治理、单 Agent NL2SQL、认证/RBAC/RLS/脱敏、关键词 RAG、ContextAssembler v2、显式拒答、L1–L3 记忆、审计与评测。
-未实现：向量检索（Chroma 预留）、多 Agent、L4 向量记忆、前端。
+Phase 0–4B：语义层、SQL 治理、单 Agent NL2SQL、认证/RBAC/RLS/脱敏、关键词+向量混合 RAG、ContextAssembler v2、显式拒答、L1–L3 记忆、审计与评测。
+未实现：多 Agent、L4 向量记忆、前端。
 
 ## 快速开始
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+pip install -e ".[dev]"            # includes Chroma/FastEmbed
 cp .env.example .env
 # 编辑 .env：LLM_API_KEY、JWT_SECRET（强随机串）；可选 DEMO_PASSWORD
 
@@ -40,6 +40,21 @@ python -m app.data.build_warehouse
 uvicorn app.main:app --reload --port 8000
 # http://127.0.0.1:8000/docs
 ```
+
+可选启用 Phase 4B 混合检索（Chroma + 本地中文 embedding）：
+
+```dotenv
+VECTOR_BACKEND=chroma
+EMBEDDING_BACKEND=fastembed
+EMBEDDING_MODEL=BAAI/bge-small-zh-v1.5
+```
+
+```bash
+python -m app.rag.ingest   # 重新入库并建立向量索引
+```
+
+首次使用会下载 ONNX 模型到 `EMBEDDING_CACHE_PATH`；网络受限时可设置
+`HF_ENDPOINT=https://hf-mirror.com`。向量不可用时系统自动回退 BM25。
 
 登录并问数：
 

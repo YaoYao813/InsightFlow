@@ -40,6 +40,14 @@ services:
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       JWT_SECRET: ${JWT_SECRET:-change-me}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      VECTOR_BACKEND: ${VECTOR_BACKEND:-none}
+      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-none}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}
+      EMBEDDING_CACHE_PATH: /app/data/fastembed_cache
+      CHROMA_PATH: /app/data/chroma
+      CHROMA_COLLECTION: ${CHROMA_COLLECTION:-semantic_docs}
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+      ANONYMIZED_TELEMETRY: "False"
     ports:
       - "8000:8000"
     volumes:

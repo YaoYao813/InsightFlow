@@ -76,7 +76,7 @@ async def _run_agent_suite(
     retriever = None
     if use_rag:
         async with factory() as session:
-            retriever = await load_retriever(session, get_catalog(settings.semantic_dir))
+            retriever = await load_retriever(session, get_catalog(settings.semantic_dir), settings)
     memories = []
     if use_memory:
         memories = await MemoryRepository(factory).active_for_user(eval_user.id, org_id="default")

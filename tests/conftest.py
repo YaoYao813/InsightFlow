@@ -68,6 +68,10 @@ def app_settings(tmp_path: Path, warehouse_path: Path) -> Settings:
         llm_api_key="",
         app_env="test",
         jwt_secret="test-jwt-secret-that-is-long-enough-for-hs256",
+        vector_backend="none",
+        embedding_backend="none",
+        chroma_path=tmp_path / "chroma",
+        embedding_cache_path=tmp_path / "fastembed_cache",
     )
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,7 +16,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ENV_FILE = PROJECT_ROOT / ".env"
 
-_PATH_FIELDS = ("duckdb_path", "semantic_dir", "eval_suite_dir", "chroma_path")
+_PATH_FIELDS = (
+    "duckdb_path",
+    "semantic_dir",
+    "eval_suite_dir",
+    "chroma_path",
+    "embedding_cache_path",
+)
 
 
 class Settings(BaseSettings):
@@ -41,6 +47,14 @@ class Settings(BaseSettings):
     semantic_dir: Path = PROJECT_ROOT / "app" / "semantic"
     eval_suite_dir: Path = PROJECT_ROOT / "app" / "evals" / "suites"
     chroma_path: Path = PROJECT_ROOT / "data" / "chroma"
+    embedding_cache_path: Path = PROJECT_ROOT / "data" / "fastembed_cache"
+
+    vector_backend: Literal["none", "chroma"] = "none"
+    embedding_backend: Literal["none", "fastembed", "hashing"] = "none"
+    embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    chroma_collection: str = "semantic_docs"
+    vector_top_k: int = Field(default=20, ge=1, le=100)
+    hybrid_rrf_k: int = Field(default=60, ge=1, le=200)
 
     llm_api_key: str = Field(default="", repr=False)
     llm_base_url: str = "https://api.deepseek.com"
@@ -72,6 +86,10 @@ class Settings(BaseSettings):
     @property
     def is_sqlite(self) -> bool:
         return self.database_url.startswith("sqlite")
+
+    @property
+    def vector_enabled(self) -> bool:
+        return self.vector_backend != "none" and self.embedding_backend != "none"
 
     def as_safe_dict(self) -> dict[str, Any]:
         """Configuration snapshot without secrets (for logs/diagnostics)."""

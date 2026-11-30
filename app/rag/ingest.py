@@ -25,7 +25,10 @@ from app.rag.chunking import (
     build_semantic_documents,
     chunk_markdown,
 )
+from app.rag.embeddings import build_embedding_client
+from app.rag.indexer import index_chunks
 from app.rag.repository import IngestStats, RagRepository
+from app.rag.vector_store import build_vector_store
 from app.semantic.loader import load_validated_bundle
 from app.semantic.models import BUILTIN_ROLES
 
@@ -117,7 +120,7 @@ async def _ingest(
     documents: list[DocumentDraft],
     *,
     prune: bool,
-) -> IngestStats:
+) -> tuple[IngestStats, int]:
     settings = get_settings()
     factory = get_sessionmaker(settings)
     try:
@@ -127,13 +130,29 @@ async def _ingest(
             ).scalar_one_or_none()
             if source is None:
                 raise AppError("data source local_duckdb not found; run app.db.init")
-            stats = await RagRepository(session).ingest(
+            repository = RagRepository(session)
+            stats = await repository.ingest(
                 documents,
                 data_source_id=source.id,
                 prune=prune,
             )
             await session.commit()
-            return stats
+            vector_count = 0
+            if settings.vector_enabled:
+                embedding = build_embedding_client(settings)
+                vector_store = build_vector_store(settings)
+                if embedding is None or vector_store is None:
+                    raise AppError(
+                        "vector backend requires both VECTOR_BACKEND and EMBEDDING_BACKEND"
+                    )
+                records = await repository.load_chunks()
+                vector_count = await asyncio.to_thread(
+                    index_chunks,
+                    records,
+                    embedding=embedding,
+                    store=vector_store,
+                )
+            return stats, vector_count
     finally:
         await dispose_engine()
 
@@ -153,14 +172,18 @@ def main(argv: list[str] | None = None) -> int:
             docs_root=args.docs_root,
             include_docs=not args.no_docs,
         )
-        stats = asyncio.run(_ingest(documents, prune=not args.no_prune))
+        stats, vector_count = asyncio.run(_ingest(documents, prune=not args.no_prune))
     except AppError as exc:
         print(f"RAG ingest failed: {exc.message}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001 - CLI must report, not traceback
+        print(f"RAG ingest failed: {exc}", file=sys.stderr)
         return 2
     print(
         f"RAG ingested {len(documents)} documents: "
         f"created={stats.created} updated={stats.updated} "
-        f"skipped={stats.skipped} pruned={stats.deleted_documents}"
+        f"skipped={stats.skipped} pruned={stats.deleted_documents} "
+        f"vectors={vector_count}"
     )
     return 0
 

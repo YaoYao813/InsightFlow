@@ -80,3 +80,19 @@ Live permission checks:
 - Retrieval latency/prompt size increase is visible; latency optimization remains open.
 - A no-RAG/no-memory comparison run was cancelled after the provider became
   abnormally slow; the prior Phase 3.1 prompt-v1 baseline was 30/30 at ~3.0 s avg.
+
+## Phase 4B hybrid retrieval
+
+- Chroma 1.5.9 embedded at `data/chroma`; FastEmbed 0.9.1 with
+  `BAAI/bge-small-zh-v1.5` (512-dim ONNX, local CPU).
+- PostgreSQL: 48 RAG documents / 197 chunks; Chroma collection has 197 vectors.
+- Live hybrid Recall@5 on the 12-question RAG check: **12/12 = 1.0** after source
+  boosts (BM25-only also 12/12; the original hybrid ranking was 11/12).
+- ACL verified live: `operations` query for 退款率 does not return the
+  finance-only `refund_rate` metric; `finance` does.
+- Vector failure falls back to BM25 by design (tested).
+- Admin smoke baseline with hybrid retrieval: **30/30**, all rates 1.0.
+  Observed avg latency 6587–8166 ms / P95 8668–10010 ms across two runs; retrieval
+  itself is ~20 ms/query, so the increase is prompt size/LLM latency. The slower
+  run overlapped with the full test suite.
+- Test suite: **182 passed, 2 skipped**.

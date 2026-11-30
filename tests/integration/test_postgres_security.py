@@ -34,6 +34,8 @@ def postgres_settings(warehouse_path) -> Settings:  # noqa: ANN001
         redis_url="",
         app_env="test",
         jwt_secret="test-jwt-secret-that-is-long-enough-for-hs256",
+        vector_backend="none",
+        embedding_backend="none",
     )
 
 

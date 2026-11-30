@@ -143,7 +143,7 @@ async def chat(
         logger.warning("failed to load memories", exc_info=True)
         memories = []
     try:
-        retriever = await load_retriever(session, get_catalog(settings.semantic_dir))
+        retriever = await load_retriever(session, get_catalog(settings.semantic_dir), settings)
     except Exception:  # noqa: BLE001 - RAG is an enhancement; chat still works
         logger.warning("failed to load RAG index", exc_info=True)
         retriever = None

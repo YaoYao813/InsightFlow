@@ -8,7 +8,7 @@ WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY app ./app
-RUN pip install .
+RUN pip install ".[vectors]"
 
 COPY alembic.ini ./
 COPY alembic ./alembic

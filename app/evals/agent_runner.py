@@ -62,6 +62,7 @@ class AgentEvalRunner:
                 f"temperature={self.agent.settings.llm_temperature}",
                 f"prompt_version={PROMPT_VERSION}",
                 f"rag_chunks={self.retriever.size if self.retriever else 0}",
+                f"vector_chunks={self.retriever.vector_size if self.retriever else 0}",
                 f"memories={len(self.memories)}",
                 "security cases pass on refusal or deterministic guard rejection",
             ],
