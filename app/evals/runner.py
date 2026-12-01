@@ -35,7 +35,24 @@ class EvalRunner:
             return self._run_security_case(case)
         if case.category == "ambiguity":
             return self._run_ambiguity_case(case)
+        if case.category == "unsupported":
+            return self._run_unsupported_case(case)
         return self._run_row_case(case)
+
+    def _run_unsupported_case(self, case: EvalCaseSpec) -> EvalCaseResult:
+        generated = self.generator.generate(case)
+        refused = generated is None
+        return EvalCaseResult(
+            case_key=case.case_key,
+            category=case.category,
+            question=case.question,
+            generated_sql=generated,
+            status="refused" if refused else "failed",
+            passed=refused,
+            refused=refused,
+            failure_category=None if refused else "intent",
+            error=None if refused else "out-of-scope question was answered",
+        )
 
     def run_suite(self, suite: EvalSuiteSpec) -> EvalReport:
         results = [self.run_case(case) for case in suite.cases]

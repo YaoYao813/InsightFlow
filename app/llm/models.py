@@ -32,6 +32,9 @@ class LlmResponse(BaseSchema):
     model: str
     usage: LlmUsage = Field(default_factory=LlmUsage)
     latency_ms: int = 0
+    # Only populated for streamed calls: time to response headers and first token.
+    connect_ms: int | None = None
+    ttft_ms: int | None = None
 
 
 class LlmClient(Protocol):

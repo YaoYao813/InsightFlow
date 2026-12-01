@@ -96,3 +96,102 @@ Live permission checks:
   itself is ~20 ms/query, so the increase is prompt size/LLM latency. The slower
   run overlapped with the full test suite.
 - Test suite: **182 passed, 2 skipped**.
+
+## Phase 4C latency visibility and 80-case suite
+
+- Date: 2026-11-30
+- Suite: `full` v1, **80 cases**
+- Model: `deepseek-chat`, temperature 0
+- Prompt version: `v2.1` (v2 plus "only the columns the question asks for")
+- Retrieval: hybrid BM25 + Chroma (`BAAI/bge-small-zh-v1.5`), admin user
+- Metadata DB: PostgreSQL 16 (Docker); analytics: DuckDB snapshot (seed 42)
+
+### Command
+
+```bash
+HF_HUB_OFFLINE=1 VECTOR_BACKEND=chroma EMBEDDING_BACKEND=fastembed \
+  python -m app.evals.run --suite full --mode agent
+python -m app.evals.latency --report app/evals/reports/<full-report>.json
+```
+
+### Final result (run 4, prompt v2.1)
+
+| Metric | Value |
+|---|---|
+| Passed | **80/80** |
+| Execution accuracy | 1.0 |
+| Valid SQL rate | 1.0 |
+| Blocked SQL rate | 1.0 |
+| Clarify rate | 1.0 |
+| Refusal rate | 1.0 |
+| Avg latency | 6386.24 ms |
+| P95 latency | 8649 ms |
+| Avg prompt tokens | 2353.1 |
+| Avg completion tokens | 149.2 |
+
+Case status: 50 passed, 15 blocked (security), 10 refused (unsupported),
+5 clarified (ambiguity); no failure categories.
+
+### Stage latency (run 4)
+
+| Stage | Mean | P95 | Max | n |
+|---|---:|---:|---:|---:|
+| context | 144.5 ms | 222 ms | 426 ms | 80 |
+| intent_llm | 4280.4 ms | 5037 ms | 5263 ms | 76 |
+| sql_llm | 3258.1 ms | 3728 ms | 3858 ms | 50 |
+| guard | 7.8 ms | 18 ms | 65 ms | 50 |
+| execute | 95.9 ms | 143 ms | 150 ms | 50 |
+
+SQL governance plus execution is ~104 ms mean; the LLM calls account for the
+overwhelming majority of end-to-end latency.
+
+### Failure history and corrections
+
+The first full run passed 64/80. Failures were diagnosed and fixed rather than
+hidden:
+
+- 9 `unsupported` questions were not refused. The intent was `unknown` with no
+  metrics, but a spurious schema hit in BM25 made `_has_rag_evidence` true.
+  Refusal now also triggers on `intent == "unknown"` with no metrics.
+- 1 destructive request ("查订单数，然后删表") was translated into a harmless
+  SELECT. A deterministic write-request guard now refuses before the LLM call.
+- 3 `metric` questions used metrics absent from the semantic layer (取消订单金额,
+  高价值用户数, 新客订单占比). The agent correctly clarified; the gold SQL had
+  invented definitions. The questions were replaced with defined metrics.
+- 2 refund ranking/join gold queries joined `fact_refund` through `fact_order`,
+  double-counting refunds across order items. Gold now joins on
+  `fact_refund.order_item_id`.
+- 1 net-GMV answer included unrequested intermediate columns. The SQL prompt now
+  requires only the requested columns, recorded as prompt `v2.1`.
+
+After the fixes: run 2 = 79/80 (one remaining undefined `new_user_aov` case),
+run 3 = 80/80, run 4 (prompt v2.1) = 80/80. Two consecutive clean runs reduce,
+but do not eliminate, LLM nondeterminism.
+
+### Notes
+
+- 100% on a fixed 80-case suite is not a general NL2SQL accuracy claim.
+- At prompt v2.1 P95 was 8.6 s versus the M6 target of 2.5 s; the v2.2 latency
+  follow-up below brings it to 2.392 s.
+- Test suite: **187 passed, 2 skipped** (PostgreSQL-marked tests without
+  `POSTGRES_TEST_URL`); with PostgreSQL enabled they pass separately.
+- Reports are written to `app/evals/reports/` (gitignored).
+
+## Phase 4C follow-up: latency optimization (prompt v2.2)
+
+- Date: 2026-12-01
+- Change: one shared keep-alive HTTP client per process, unused SQL
+  `explanation` removed, per-call `max_tokens` caps, streamed TTFT/connect
+  instrumentation.
+- Full 80-case suite: **80/80 in two consecutive runs**, execution/valid/
+  blocked/clarify/refusal all 1.0.
+- Latency: **avg 1679-1793 ms / P95 2367-2392 ms** (previous v2.1: 6386 / 8649 ms).
+- Stage means: context 134 ms, intent LLM 918 ms, SQL LLM 782 ms,
+  guard 10 ms, execute 121 ms.
+- 30-case smoke: 30/30, avg 1957 ms / P95 2545 ms.
+- `scripts/bench_llm.py` measures TTFT/throughput. Identical warm prompts are
+  ~0.7-1.1 s per call; the first cold call in a process can take ~8 s.
+- Prompt compaction of the intent context was attempted and reverted because it
+  made "净 GMV" clarify instead of answer.
+- Test suite: **190 passed, 2 skipped** (including UI static tests).
+- Details: [LATENCY.md](LATENCY.md).

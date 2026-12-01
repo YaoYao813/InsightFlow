@@ -26,7 +26,10 @@ services:
       retries: 10
 
   api:
-    build: .
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     environment:
       APP_ENV: docker
       DATABASE_URL: postgresql+asyncpg://insightflow:insightflow@postgres:5432/insightflow
@@ -57,6 +60,18 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
     command: >
       sh -c "alembic upgrade head &&
              python -m app.db.init --seed-only &&

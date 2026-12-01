@@ -26,7 +26,7 @@ class GoldSqlGenerator:
     name = "gold_sql_replay"
 
     def generate(self, case: EvalCaseSpec) -> str | None:
-        if case.category == "ambiguity":
+        if case.category in {"ambiguity", "unsupported"}:
             return None
         return case.expected_sql
 

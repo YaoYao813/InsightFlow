@@ -56,8 +56,8 @@ def _render_history(history: Sequence[dict[str, Any]] | None) -> str:
     if not history:
         return ""
     lines = []
-    for message in history[-6:]:
-        content = str(message.get("content", "")).replace("\n", " ")[:300]
+    for message in history[-4:]:
+        content = str(message.get("content", "")).replace("\n", " ")[:200]
         lines.append(f"- {message.get('role', 'user')}: {content}")
     return "\n".join(lines)
 
@@ -66,19 +66,28 @@ def _render_memories(memories: Sequence[MemorySnippet] | None) -> str:
     if not memories:
         return ""
     return "\n".join(
-        f"- [{memory.scope}/{memory.memory_type}] {memory.content}" for memory in memories[:6]
+        f"- [{memory.scope}/{memory.memory_type}] {memory.content[:200]}" for memory in memories[:4]
     )
 
 
-def _render_rag(hits: Sequence[RagHit] | None, *, limit: int = 5) -> str:
+def _render_rag(hits: Sequence[RagHit] | None, *, limit: int = 3) -> str:
     if not hits:
         return ""
     lines = []
     for hit in hits[:limit]:
-        snippet = hit.text.replace("\n", " ")[:400]
+        snippet = hit.text.replace("\n", " ")[:250]
         section = f" / {hit.section}" if hit.section else ""
         lines.append(f"- [{hit.source_type}] {hit.title}{section}: {snippet}")
     return "\n".join(lines)
+
+
+def _render_compact_metrics(metrics: dict[str, MetricSpec]) -> str:
+    if not metrics:
+        return ""
+    return "\n".join(
+        f"- {name}（{spec.display_name}）：维度 {', '.join(spec.dimensions) or '无'}"
+        for name, spec in metrics.items()
+    )
 
 
 class ContextAssembler:
@@ -103,11 +112,13 @@ class ContextAssembler:
     ) -> AssembledContext:
         accessible: dict[str, MetricSpec] = self.catalog.accessible_metrics(user.roles)
         selected = self.catalog.search_metrics(question, user.roles, top_k=6)
+        selected_names = [name for name, _spec, _score in selected]
+        selected_metrics = {name: accessible[name] for name in selected_names}
 
-        tables = self.catalog.related_tables(list(accessible)) or sorted(
+        tables = self.catalog.related_tables(selected_names) or sorted(
             self.catalog.bundle.warehouse.tables
         )
-        schema = self.catalog.schema(list(accessible))
+        schema = self.catalog.schema(selected_names)
         glossary = self.catalog.search_glossary(question)
         dimensions = sorted({dim for spec in accessible.values() for dim in spec.dimensions})
 
@@ -153,7 +164,15 @@ class ContextAssembler:
                 )
             )
 
-        metric_text = render_metrics(accessible)
+        other_metrics = {
+            name: spec for name, spec in accessible.items() if name not in selected_metrics
+        }
+        metric_text = render_metrics(selected_metrics)
+        if other_metrics:
+            metric_text += (
+                "\n\n其他可用指标（仅摘要；如需完整口径请选择）：\n"
+                + _render_compact_metrics(other_metrics)
+            )
         schema_text = _render_schema(schema)
         joins_text = _render_joins(self.catalog, tables)
         glossary_text = _render_glossary(glossary)

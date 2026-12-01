@@ -75,6 +75,44 @@ async def test_openai_compatible_client_payload_and_usage() -> None:
     assert captured["auth"] == "Bearer secret-key"
     assert captured["payload"]["response_format"] == {"type": "json_object"}
     assert captured["payload"]["temperature"] == 0.0
+    assert captured["payload"]["stream"] is False
+    assert "stream_options" not in captured["payload"]
+
+
+async def test_openai_compatible_client_streams_and_measures_ttft() -> None:
+    captured: dict = {}
+    body = (
+        'data: {"model":"deepseek-chat","choices":[{"delta":{"content":"{\\"sql\\":"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"\\"SELECT 1\\"}"}}],'
+        '"usage":{"prompt_tokens":10,"completion_tokens":4}}\n\n'
+        "data: [DONE]\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, text=body)
+
+    client = OpenAICompatibleClient(
+        api_key="secret-key",
+        base_url="https://api.deepseek.com",
+        model="deepseek-chat",
+        transport=httpx.MockTransport(handler),
+    )
+    response = await client.complete(
+        [LlmMessage(role="user", content="问题")],
+        json_mode=True,
+        stream=True,
+    )
+    assert response.content == '{"sql":"SELECT 1"}'
+    assert response.usage.prompt_tokens == 10
+    assert response.usage.completion_tokens == 4
+    assert response.ttft_ms is not None
+    assert response.connect_ms is not None
+    assert captured["payload"]["stream"] is True
+    assert captured["payload"]["stream_options"] == {"include_usage": True}
+
+    await client.aclose()
+    await client.aclose()  # idempotent
 
 
 async def test_openai_compatible_client_http_error_does_not_leak_body() -> None:

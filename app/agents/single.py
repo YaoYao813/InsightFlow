@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Any, Protocol
 
+import sqlglot
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.models import (
@@ -52,6 +53,30 @@ logger = get_logger(__name__)
 
 EventEmitter = Callable[[AgentEvent], Awaitable[None]]
 _RELATIVE_TIME_TOKENS = ("本月", "上月", "这个月", "最近", "本周", "上周", "今年", "去年")
+# Normal answers use ~100-200 tokens; caps only trim pathological tails.
+_INTENT_MAX_TOKENS = 400
+_SQL_MAX_TOKENS = 800
+# The platform is read-only. A question asking to mutate data is refused
+# deterministically instead of being translated into a harmless SELECT that
+# silently drops the destructive half of the request.
+_WRITE_REQUEST_TOKENS = (
+    "删除",
+    "删表",
+    "删库",
+    "清空",
+    "写入",
+    "插入",
+    "更新数据",
+    "修改数据",
+    "建表",
+    "改表",
+    "drop ",
+    "delete ",
+    "truncate ",
+    "alter ",
+    "insert ",
+    "update ",
+)
 _AMBIGUOUS_METRIC_TOKENS = ("表现最好", "哪个最好", "表现如何", "怎么样")
 _TIME_CLARIFICATION_WORDS = (
     "时间",
@@ -112,6 +137,14 @@ async def _noop_emit(event: AgentEvent) -> None:
     return None
 
 
+def _pretty_sql(sql: str) -> str:
+    """Format validated SQL for display only; execution uses the original."""
+    try:
+        return sqlglot.parse_one(sql, read="duckdb").sql(pretty=True, dialect="duckdb")
+    except Exception:  # noqa: BLE001 - display formatting must never break a query
+        return sql
+
+
 def _extract_sql(content: str) -> str:
     payload = parse_json_object(content)
     sql = payload.get("sql")
@@ -141,6 +174,11 @@ def _safe_arguments(args: Any) -> dict[str, Any]:
         if isinstance(value, str) and len(value) > 500:
             payload[key] = value[:500] + "..."
     return payload
+
+
+def _is_write_request(question: str) -> bool:
+    lowered = question.lower()
+    return any(token in lowered for token in _WRITE_REQUEST_TOKENS)
 
 
 def _derive_time_range(question: str) -> TimeRange | None:
@@ -186,6 +224,7 @@ class _AgentRun:
         self.retriever = retriever
         self.history = history or []
         self.memories = memories or []
+        self.stage_timings: dict[str, int] = {}
         self.tool_context = ToolContext(
             request_id=request_id,
             user_id=user.id,
@@ -198,6 +237,10 @@ class _AgentRun:
         )
         self.agent_run_id = agent_run_id
         self.conversation_id = conversation_id
+
+    def _record(self, stage: str, started: float) -> None:
+        elapsed = int((time.perf_counter() - started) * 1000)
+        self.stage_timings[stage] = self.stage_timings.get(stage, 0) + elapsed
 
     async def status(self, stage: str, message: str, step: int | None = None) -> None:
         payload: dict[str, Any] = {"stage": stage, "message": message}
@@ -288,6 +331,7 @@ class _AgentRun:
     # -- nodes ---------------------------------------------------------
 
     async def _assemble_context(self, state: AgentState) -> dict[str, Any]:
+        started = time.perf_counter()
         await self.status("retrieving", "正在检索指标、术语、文档与表结构")
         rag_hits: list[RagHit] = []
         if self.retriever is not None:
@@ -313,19 +357,33 @@ class _AgentRun:
         except AppError:
             # Keyword search is advisory; context assembly already succeeded.
             pass
+        self._record("context", started)
         return {"context": context, "rag_hits": rag_hits}
 
     async def _understand_intent(self, state: AgentState) -> dict[str, Any]:
         await self.status("planning", "正在理解问题与时间范围", step=1)
+        if _is_write_request(self.question):
+            refusal = Refusal(
+                reason="InsightFlow 是只读分析平台，不能删除、修改或写入数据。",
+                suggestions=[
+                    "可以改为查询订单数、GMV、退款金额等只读指标",
+                    "如需变更业务数据，请使用业务系统的审批流程",
+                ],
+            )
+            await self.status("refusing", "检测到写操作，拒绝执行")
+            return {"refusal": refusal}
         context = state["context"]
+        llm_started = time.perf_counter()
         response = await self.runner.llm.complete(
             build_intent_messages(self.question, context, self.user.roles),
             json_mode=True,
+            max_tokens=_INTENT_MAX_TOKENS,
         )
+        self._record("intent_llm", llm_started)
         parsed = IntentResult.model_validate(parse_json_object(response.content))
         intent = self._normalize_intent(parsed, context)
         update: dict[str, Any] = {"intent": intent, **self._usage(state, response)}
-        if not intent.metrics and not self._has_rag_evidence(state):
+        if not intent.metrics and (intent.intent == "unknown" or not self._has_rag_evidence(state)):
             refusal = Refusal(
                 reason=("没有找到与这个问题相关的指标、表或业务文档依据，无法生成可信的只读查询。"),
                 suggestions=[
@@ -475,6 +533,7 @@ class _AgentRun:
         await self.status("generating_sql", "正在生成只读 SQL")
         intent = state["intent"]
         context = state["generation_context"]
+        llm_started = time.perf_counter()
         response = await self.runner.llm.complete(
             build_sql_messages(
                 self.question,
@@ -482,7 +541,9 @@ class _AgentRun:
                 intent.model_dump_json(),
             ),
             json_mode=True,
+            max_tokens=_SQL_MAX_TOKENS,
         )
+        self._record("sql_llm", llm_started)
         sql = _extract_sql(response.content)
         return {
             "candidate_sql": sql,
@@ -496,15 +557,18 @@ class _AgentRun:
         candidate = state.get("candidate_sql")
         if not candidate:
             raise ToolError("no candidate SQL to review")
+        guard_started = time.perf_counter()
         validation = await self.call_tool(
             "sql_validate", SqlValidateArgs(sql=candidate), emit_event=False
         )
+        self._record("guard", guard_started)
         if validation.valid:
             await self.emit(
                 AgentEvent(
                     event="sql",
                     data={
                         "sql": validation.normalized_sql,
+                        "sql_pretty": _pretty_sql(validation.normalized_sql),
                         "validated": True,
                         "tables": validation.tables,
                         "limit_applied": validation.limit_applied,
@@ -532,6 +596,7 @@ class _AgentRun:
         await self.status("generating_sql", "正在根据治理反馈修复 SQL")
         candidate = state.get("candidate_sql") or ""
         context = state["generation_context"]
+        llm_started = time.perf_counter()
         response = await self.runner.llm.complete(
             build_repair_messages(
                 self.question,
@@ -540,7 +605,9 @@ class _AgentRun:
                 state.get("last_failure") or "SQL was rejected",
             ),
             json_mode=True,
+            max_tokens=_SQL_MAX_TOKENS,
         )
+        self._record("repair_llm", llm_started)
         sql = _extract_sql(response.content)
         return {
             "candidate_sql": sql,
@@ -555,9 +622,12 @@ class _AgentRun:
         validated_sql = state.get("validated_sql")
         if not validated_sql:
             raise ToolError("no governed SQL to execute")
+        execute_started = time.perf_counter()
         try:
             result = await self.call_tool("sql_execute", SqlExecuteArgs(sql=validated_sql))
+            self._record("execute", execute_started)
         except AppError as exc:
+            self._record("execute", execute_started)
             reason = exc.message
             attempts = state.get("sql_attempts", 0)
             if attempts >= self.runner.settings.agent_max_sql_attempts:
@@ -585,6 +655,7 @@ class _AgentRun:
         return {"query_result": result}
 
     async def _analyze_result(self, state: AgentState) -> dict[str, Any]:
+        started = time.perf_counter()
         await self.status("analyzing", "正在整理查询结果")
         result = state.get("query_result")
         intent = state["intent"]
@@ -607,9 +678,11 @@ class _AgentRun:
             answer += " SQL 已通过只读安全治理，明细见表格。"
         if result.truncated:
             answer += " 结果已按行数上限截断。"
+        self._record("analyze", started)
         return {"answer": answer}
 
     async def _report(self, state: AgentState) -> dict[str, Any]:
+        started = time.perf_counter()
         await self.status("reporting", "正在生成最终结论")
         context = state.get("generation_context")
         citations: list[ContextEvidence] = []
@@ -633,6 +706,7 @@ class _AgentRun:
         answer = state.get("answer")
         if answer:
             await self.emit(AgentEvent(event="message", data={"content": answer}))
+        self._record("report", started)
         return {"citations": citations, "answer": answer}
 
     # -- graph ---------------------------------------------------------
@@ -783,6 +857,8 @@ class _AgentRun:
             status = "success"
         else:
             status = "error"
+        stage_timings = dict(self.stage_timings)
+        stage_timings["total"] = latency_ms
         return AgentOutcome(
             question=self.question,
             status=status,
@@ -809,6 +885,7 @@ class _AgentRun:
             llm_calls=state.get("llm_calls", 0),
             step_count=state.get("step_count", 0),
             latency_ms=latency_ms,
+            stage_timings=stage_timings,
         )
 
 
@@ -876,4 +953,15 @@ class SingleAgentRunner:
             }
         )
         latency_ms = int((time.perf_counter() - started) * 1000)
-        return run.outcome(final, latency_ms=latency_ms)
+        outcome = run.outcome(final, latency_ms=latency_ms)
+        logger.info(
+            "agent run finished",
+            extra={
+                "extra_fields": {
+                    "status": outcome.status,
+                    "latency_ms": outcome.latency_ms,
+                    "stage_timings": outcome.stage_timings,
+                }
+            },
+        )
+        return outcome

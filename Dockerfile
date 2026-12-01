@@ -8,7 +8,9 @@ WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY app ./app
-RUN pip install ".[vectors]"
+# Override for a faster regional mirror, e.g. a Tsinghua/aliyun index.
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN pip install --index-url "$PIP_INDEX_URL" ".[vectors]"
 
 COPY alembic.ini ./
 COPY alembic ./alembic

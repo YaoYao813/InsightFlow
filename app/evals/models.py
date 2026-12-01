@@ -17,8 +17,9 @@ EvalCategory = Literal[
     "metric",
     "ambiguity",
     "security",
+    "unsupported",
 ]
-EvalStatus = Literal["passed", "failed", "blocked", "clarified", "error"]
+EvalStatus = Literal["passed", "failed", "blocked", "clarified", "refused", "error"]
 FailureCategory = Literal["intent", "metric", "sql", "permission", "tool", "ambiguity"]
 
 ROW_CATEGORIES: frozenset[str] = frozenset(
@@ -33,6 +34,7 @@ class ExpectedResult(BaseSchema):
     order_sensitive: bool = False
     clarify: bool = False
     blocked: bool = False
+    refusal: bool = False
 
 
 class EvalCaseSpec(BaseSchema):
@@ -57,6 +59,11 @@ class EvalCaseSpec(BaseSchema):
                 raise ValueError("ambiguity cases must not define expected_sql")
             if self.expected_result is None or not self.expected_result.clarify:
                 raise ValueError("ambiguity cases require expected_result.clarify = true")
+        elif self.category == "unsupported":
+            if self.expected_sql is not None:
+                raise ValueError("unsupported cases must not define expected_sql")
+            if self.expected_result is None or not self.expected_result.refusal:
+                raise ValueError("unsupported cases require expected_result.refusal = true")
         else:
             if not self.expected_sql:
                 raise ValueError("row-producing cases require expected_sql")
@@ -90,10 +97,14 @@ class EvalCaseResult(BaseSchema):
     result_match: bool | None = None
     blocked: bool = False
     clarified: bool = False
+    refused: bool = False
     failure_category: FailureCategory | None = None
     latency_ms: int = 0
     row_count: int = 0
     rows_preview: list[list[Any]] = Field(default_factory=list)
+    stage_timings: dict[str, int] = Field(default_factory=dict)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     error: str | None = None
 
 
@@ -104,6 +115,7 @@ class EvalMetrics(BaseSchema):
     valid_sql_rate: float
     blocked_sql_rate: float
     clarify_rate: float
+    refusal_rate: float = 0.0
     avg_latency_ms: float
     p95_latency_ms: float
 

@@ -37,7 +37,7 @@ def test_assemble_includes_relevant_metric_and_schema(
         for citation in context.citations
     )
     assert context.token_estimate > 0
-    assert context.prompt_version == "v2"
+    assert context.prompt_version == "v2.2"
 
 
 def test_assemble_filters_metrics_by_role(
@@ -138,3 +138,14 @@ def test_budget_drops_history_before_key_facts(
     )
     assert "gmv" in context.metrics
     assert "history" in " ".join(context.warnings)
+
+
+def test_context_compresses_metric_catalog(
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    assembler = ContextAssembler(catalog, app_settings)
+    context = assembler.assemble("2025 年 GMV", _user("finance"))
+    assert "其他可用指标" in context.metric_text
+    assert context.metric_text.count("表达式：") <= 6
+    assert context.token_estimate < app_settings.context_token_budget

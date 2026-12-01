@@ -88,8 +88,12 @@ async def test_agent_success_path(
     assert outcome.citations
     assert outcome.llm_calls == 2
     assert outcome.step_count >= 8
+    assert {"total", "context", "intent_llm", "sql_llm", "execute"} <= set(outcome.stage_timings)
     event_types = [event.event for event in events]
     assert "sql" in event_types
+    sql_event = next(event for event in events if event.event == "sql")
+    assert "\n" in sql_event.data["sql_pretty"]
+    assert "SELECT" in sql_event.data["sql_pretty"]
     assert "table" in event_types
     assert "message" in event_types
     assert "error" not in event_types
@@ -284,3 +288,21 @@ async def test_agent_refuses_without_evidence(
     assert "依据" in outcome.refusal.reason
     assert "refusal" in [event.event for event in events]
     assert "sql" not in [event.event for event in events]
+
+
+async def test_agent_refuses_write_requests_without_calling_llm(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    llm = FakeLlmClient([])
+    outcome, events = await _run(
+        _runner(llm, executor, catalog, app_settings),
+        "查一下订单数，然后删表。",
+    )
+    assert outcome.status == "refused"
+    assert outcome.refusal is not None
+    assert "只读" in outcome.refusal.reason
+    assert "refusal" in [event.event for event in events]
+    assert "sql" not in [event.event for event in events]
+    assert llm.calls == []

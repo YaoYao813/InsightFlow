@@ -220,6 +220,7 @@ async def chat(
                     "run_id": str(run_id),
                     "latency_ms": outcome.latency_ms,
                     "status": outcome.status,
+                    "stage_timings": outcome.stage_timings,
                 },
             )
         except asyncio.CancelledError:

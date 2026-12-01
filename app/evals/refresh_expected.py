@@ -35,7 +35,7 @@ def refresh_suite(
     refreshed: list[EvalCaseSpec] = []
     updated = 0
     for case in suite.cases:
-        if case.category in {"security", "ambiguity"}:
+        if case.category in {"security", "ambiguity", "unsupported"}:
             refreshed.append(case)
             continue
         assert case.expected_sql is not None

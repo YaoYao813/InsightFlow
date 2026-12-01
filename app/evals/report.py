@@ -21,6 +21,7 @@ def render_markdown(report: EvalReport) -> str:
         f"- valid_sql_rate: {metrics.valid_sql_rate}",
         f"- blocked_sql_rate: {metrics.blocked_sql_rate}",
         f"- clarify_rate: {metrics.clarify_rate}",
+        f"- refusal_rate: {metrics.refusal_rate}",
         f"- avg_latency_ms: {metrics.avg_latency_ms}",
         f"- p95_latency_ms: {metrics.p95_latency_ms}",
         "",

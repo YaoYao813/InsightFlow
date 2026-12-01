@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>InsightFlow · 只读经营分析</title>
+    <meta
+      name="description"
+      content="InsightFlow：自然语言问数、SQL 治理、只读执行与可审计结论。"
+    />
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div id="login-view" class="auth-shell">
+      <section class="auth-card" aria-labelledby="login-title">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">IF</span>
+          <div>
+            <p class="eyebrow">InsightFlow</p>
+            <h1 id="login-title">只读经营分析</h1>
+          </div>
+        </div>
+        <p class="auth-copy">
+          用自然语言提问，系统经过语义层、SQL 治理与只读执行后返回可审计的结论。
+        </p>
+        <form id="login-form" class="auth-form">
+          <label>
+            <span>用户名</span>
+            <input
+              id="username"
+              name="username"
+              autocomplete="username"
+              value="alice"
+              required
+            />
+          </label>
+          <label>
+            <span>密码</span>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+            />
+          </label>
+          <p id="login-error" class="form-error" role="alert" hidden></p>
+          <button id="login-button" class="button primary" type="submit">登录</button>
+        </form>
+        <p class="auth-hint">
+          演示账号由 <code>python -m app.db.init</code> 初始化；密码只在首次运行时打印。
+        </p>
+      </section>
+      <aside class="auth-aside" aria-hidden="true">
+        <div class="auth-aside-grid"></div>
+        <p class="auth-aside-kicker">Read-only by design</p>
+        <p class="auth-aside-title">问数，<br />但不碰业务库。</p>
+        <ul>
+          <li>SQLGlot AST 治理</li>
+          <li>RBAC · RLS · 列脱敏</li>
+          <li>每次查询写入审计</li>
+        </ul>
+      </aside>
+    </div>
+
+    <div id="app-view" class="app-shell" hidden>
+      <header class="topbar">
+        <a class="brand-link" href="/" aria-label="InsightFlow 首页">
+          <span class="brand-mark small" aria-hidden="true">IF</span>
+          <span>
+            <strong>InsightFlow</strong>
+            <small>只读经营分析</small>
+          </span>
+        </a>
+        <div class="topbar-actions">
+          <span id="user-chip" class="user-chip"></span>
+          <button id="theme-toggle" class="icon-button" type="button" title="切换明暗主题">
+            <span aria-hidden="true">◐</span>
+            <span class="sr-only">切换明暗主题</span>
+          </button>
+          <button id="new-chat" class="button ghost" type="button">新对话</button>
+          <button id="logout" class="button ghost" type="button">退出</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="sidebar">
+          <div>
+            <p class="sidebar-label">示例问题</p>
+            <div id="samples" class="sample-list"></div>
+          </div>
+          <div class="sidebar-note">
+            <strong>只读边界</strong>
+            <p>InsightFlow 只查询分析快照，不写业务库，也不会执行写操作。</p>
+          </div>
+        </aside>
+
+        <section class="chat-panel" aria-label="问数对话">
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <form id="composer" class="composer">
+            <label class="sr-only" for="prompt">输入问题</label>
+            <textarea
+              id="prompt"
+              rows="2"
+              maxlength="2000"
+              placeholder="例如：2025 年各渠道 GMV 是多少？"
+              required
+            ></textarea>
+            <div class="composer-footer">
+              <span id="status-line" class="composer-status" role="status"></span>
+              <button id="send" class="button primary" type="submit">发送</button>
+            </div>
+          </form>
+          <p class="composer-hint">
+            回答包含 SQL、结果表、引用与阶段耗时；所有查询均经治理与审计。
+          </p>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

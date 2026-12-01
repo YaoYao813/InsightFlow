@@ -215,11 +215,14 @@ data: {
 event: sql
 data: {
   "sql": "SELECT d.channel_name, SUM(o.pay_amount) AS gmv ...",
+  "sql_pretty": "SELECT\n  d.channel_name,\n  SUM(o.pay_amount) AS gmv\nFROM ...",
   "validated": true,
   "tables": ["fact_order", "dim_channel", "dim_date"],
   "limit_applied": 1000
 }
 ```
+
+`sql_pretty` 仅用于展示；执行和审计仍使用 `sql`（治理后的规范化 SQL）。
 
 #### `table`
 
@@ -311,9 +314,19 @@ data: {
   "request_id": "req_01J...",
   "run_id": "5a2e...",
   "latency_ms": 1820,
-  "status": "success"
+  "status": "success",
+  "stage_timings": {
+    "context": 80,
+    "intent_llm": 420,
+    "sql_llm": 1100,
+    "guard": 5,
+    "execute": 90,
+    "total": 1820
+  }
 }
 ```
+
+`stage_timings` 是 Phase 4C 新增的可观测字段；未经过的节点不会出现。
 
 > Phase 3：工具执行前按角色注入 RLS，并按列策略改写脱敏表达式；`query_audit` 记录改写后的 SQL。
 > Phase 4A：上下文加入 BM25 检索证据、L1 会话历史与 L2/L3 记忆；证据不足时返回 `refusal`。

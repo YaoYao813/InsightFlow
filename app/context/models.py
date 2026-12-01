@@ -44,5 +44,5 @@ class AssembledContext(BaseSchema):
     rag_text: str = ""
     citations: list[ContextEvidence] = Field(default_factory=list)
     token_estimate: int = 0
-    prompt_version: str = "v2"
+    prompt_version: str = "v2.2"
     warnings: list[str] = Field(default_factory=list)

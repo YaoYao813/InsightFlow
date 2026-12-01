@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agents.factory import build_agent_runner
@@ -33,6 +35,7 @@ from app.llm.models import LlmClient
 from app.memory.repository import MemoryRepository
 
 logger = get_logger(__name__)
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 _HTTP_ERROR_CODES = {
     400: 1001,
@@ -80,6 +83,9 @@ def create_app(
         )
         yield
         await app.state.rate_limiter.close()
+        close_llm = getattr(app.state.llm, "aclose", None)
+        if close_llm is not None:
+            await close_llm()
         await dispose_engine()
         logger.info("insightflow stopped")
 
@@ -115,6 +121,16 @@ def create_app(
         finally:
             reset_request_id(token)
         response.headers["X-Request-ID"] = request_id
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "connect-src 'self'; font-src 'self'; object-src 'none'; "
+                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            )
+            response.headers["X-Frame-Options"] = "DENY"
         return response
 
     @app.exception_handler(AppError)
@@ -174,6 +190,13 @@ def create_app(
     app.include_router(audit.router)
     app.include_router(memories.router)
     app.include_router(chat.router)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/", include_in_schema=False)
+    async def index() -> FileResponse:
+        """Serve the single-page chat UI."""
+        return FileResponse(STATIC_DIR / "index.html")
+
     return app
 
 

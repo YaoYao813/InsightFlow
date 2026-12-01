@@ -94,3 +94,4 @@ class AgentOutcome(BaseSchema):
     llm_calls: int = 0
     step_count: int = 0
     latency_ms: int = 0
+    stage_timings: dict[str, int] = Field(default_factory=dict)

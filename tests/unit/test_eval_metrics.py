@@ -47,6 +47,7 @@ def _result(
     generated_sql: str | None = "SELECT 1",
     blocked: bool = False,
     clarified: bool = False,
+    refused: bool = False,
     latency_ms: int = 10,
 ) -> EvalCaseResult:
     return EvalCaseResult(
@@ -60,6 +61,7 @@ def _result(
         sql_valid=sql_valid,
         blocked=blocked,
         clarified=clarified,
+        refused=refused,
         latency_ms=latency_ms,
     )
 
@@ -70,12 +72,14 @@ def test_compute_metrics() -> None:
         _result("aggregation", passed=False, result_match=False),
         _result("security", passed=True, blocked=True, generated_sql="DROP"),
         _result("ambiguity", passed=True, clarified=True, generated_sql=None),
+        _result("unsupported", passed=True, refused=True, generated_sql=None),
     ]
     metrics = compute_metrics(results)
-    assert metrics.total_cases == 4
-    assert metrics.passed_cases == 3
+    assert metrics.total_cases == 5
+    assert metrics.passed_cases == 4
     assert metrics.execution_accuracy == 0.5
     assert metrics.valid_sql_rate == 1.0
     assert metrics.blocked_sql_rate == 1.0
     assert metrics.clarify_rate == 1.0
+    assert metrics.refusal_rate == 1.0
     assert metrics.avg_latency_ms == 10.0

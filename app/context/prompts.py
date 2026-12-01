@@ -6,7 +6,7 @@ from app.context.models import AssembledContext
 from app.llm.models import LlmMessage
 from app.semantic.models import MetricSpec
 
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v2.2"
 DATA_START = "2025-01-01"
 DATA_END = "2025-12-31"
 
@@ -101,13 +101,14 @@ def build_sql_messages(
 ) -> list[LlmMessage]:
     system = f"""{SYSTEM_RULES}
 
-你是 SQL 生成器，使用 DuckDB 方言。返回 JSON：{{"sql": "...", "explanation": "一句话说明"}}。
+你是 SQL 生成器，使用 DuckDB 方言。只返回 JSON：{{"sql": "..."}}。
 额外要求：
 - 只使用下面提供的表和列；优先使用语义层指标表达式。
 - GMV/订单数/客单价等订单类指标必须排除 order_status = 'cancelled'。
 - GMV 必须使用 fact_order.pay_amount；不得用 item_amount、order_amount 或原价替代。
 - 聚合结果按问题要求排序（Top N 用 ORDER BY + LIMIT）。
 - 日期过滤显式写出，不要依赖当前日期。
+- 只输出问题要求的列；问题只问一个指标时，不要附带中间计算列或明细列。
 - 列别名使用英文 snake_case。"""
     user_prompt = f"""问题：{question}
 
@@ -147,7 +148,7 @@ def build_repair_messages(
 ) -> list[LlmMessage]:
     system = f"""{SYSTEM_RULES}
 
-你是 SQL 修复器。根据失败原因修正 SQL，只返回 JSON：{{"sql": "...", "explanation": "..."}}。
+你是 SQL 修复器。根据失败原因修正 SQL，只返回 JSON：{{"sql": "..."}}。
 不要改变业务口径；仍只允许单条 SELECT/WITH 且只使用白名单表。"""
     user_prompt = f"""问题：{question}
 

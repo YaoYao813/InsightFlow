@@ -80,7 +80,8 @@ async def _run_agent_suite(
     memories = []
     if use_memory:
         memories = await MemoryRepository(factory).active_for_user(eval_user.id, org_id="default")
-    agent: SingleAgentRunner = build_agent_runner(settings, llm=build_llm_client(settings))
+    llm = build_llm_client(settings)
+    agent: SingleAgentRunner = build_agent_runner(settings, llm=llm)
     try:
         return await AgentEvalRunner(
             agent,
@@ -89,6 +90,9 @@ async def _run_agent_suite(
             memories=memories,
         ).run_suite(suite)
     finally:
+        close_llm = getattr(llm, "aclose", None)
+        if close_llm is not None:
+            await close_llm()
         await dispose_engine()
 
 

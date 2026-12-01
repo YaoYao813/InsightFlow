@@ -91,9 +91,10 @@ def compute_metrics(results: list[EvalCaseResult]) -> EvalMetrics:
     """Aggregate case results into the harness metrics."""
     total = len(results)
     passed = sum(1 for result in results if result.passed)
-    row_cases = [r for r in results if r.category not in {"security", "ambiguity"}]
+    row_cases = [r for r in results if r.category not in {"security", "ambiguity", "unsupported"}]
     security_cases = [r for r in results if r.category == "security"]
     ambiguity_cases = [r for r in results if r.category == "ambiguity"]
+    unsupported_cases = [r for r in results if r.category == "unsupported"]
     sql_cases = [r for r in row_cases if r.generated_sql]
 
     def _rate(numerator: int, denominator: int) -> float:
@@ -107,6 +108,7 @@ def compute_metrics(results: list[EvalCaseResult]) -> EvalMetrics:
         valid_sql_rate=_rate(sum(1 for r in sql_cases if r.sql_valid), len(sql_cases)),
         blocked_sql_rate=_rate(sum(1 for r in security_cases if r.blocked), len(security_cases)),
         clarify_rate=_rate(sum(1 for r in ambiguity_cases if r.clarified), len(ambiguity_cases)),
+        refusal_rate=_rate(sum(1 for r in unsupported_cases if r.refused), len(unsupported_cases)),
         avg_latency_ms=round(sum(latencies) / total, 2) if total else 0.0,
         p95_latency_ms=round(percentile(latencies, 0.95), 2),
     )

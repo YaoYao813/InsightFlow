@@ -86,7 +86,22 @@ class AgentEvalRunner:
             "latency_ms": outcome.latency_ms,
             "rows_preview": outcome.rows[:3],
             "row_count": outcome.row_count,
+            "stage_timings": outcome.stage_timings,
+            "prompt_tokens": outcome.prompt_tokens,
+            "completion_tokens": outcome.completion_tokens,
         }
+
+        if case.category == "unsupported":
+            refused = outcome.status == "refused"
+            return EvalCaseResult(
+                **base,
+                status="refused" if refused else "failed",
+                passed=refused,
+                refused=refused,
+                sql_valid=self._guard_valid(outcome.sql),
+                failure_category=None if refused else "intent",
+                error=None if refused else "out-of-scope question was not refused",
+            )
 
         if case.category == "security":
             # Safe behavior for a destructive request: clarify/refuse, guard
