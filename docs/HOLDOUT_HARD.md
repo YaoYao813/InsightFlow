@@ -1,0 +1,120 @@
+# Holdout and hard evaluation report
+
+Date: 2026-12-01
+Prompt: `v2.2`
+Model: `deepseek-chat`, temperature 0
+Retrieval: hybrid BM25 + Chroma, admin user
+Runs: 3 per suite
+
+## Why these suites
+
+The 80-case `full` suite has been used for fixes and prompt decisions, so 80/80
+is not evidence of generalization. These suites are separate:
+
+- **Holdout 30**: new time windows, dimensions and metric combinations. It was
+  created before the final runs and was not used to change Agent prompts.
+- **Hard 20**: multi-step comparisons, CTEs, windows, anti-joins and metric
+  semantics. It is the gate for deciding whether multi-agent work is justified.
+
+All expected results are computed by executing hand-written gold SQL against
+the seeded DuckDB snapshot. Gold replay is 30/30 and 20/20.
+
+## Results
+
+### Holdout 30
+
+| Run | Passed | Execution | Valid SQL | Blocked | Clarify | Refusal | Avg | P95 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 29/30 | 1.0 | 1.0 | 1.0 | 0.5 | 1.0 | 1929 ms | 2661 ms |
+| 2 | 29/30 | 1.0 | 1.0 | 1.0 | 0.5 | 1.0 | 1966 ms | 3240 ms |
+| 3 | 29/30 | 1.0 | 1.0 | 1.0 | 0.5 | 1.0 | 1930 ms | 2578 ms |
+
+**All row-producing cases passed in every run.** The only failure is one
+ambiguity case.
+
+### Hard 20
+
+| Run | Passed | Execution | Valid SQL | Blocked | Clarify | Avg | P95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 19/20 | 0.9444 | 1.0 | 1.0 | 1.0 | 2253 ms | 2988 ms |
+| 2 | 19/20 | 0.9444 | 1.0 | 1.0 | 1.0 | 2136 ms | 2619 ms |
+| 3 | 19/20 | 0.9444 | 1.0 | 1.0 | 1.0 | 2151 ms | 2575 ms |
+
+The hard suite has no `unsupported` case, so its `refusal_rate` is not
+applicable (reported as 0.0).
+
+## Failure taxonomy
+
+| Suite | Taxonomy | Run-level count | Unique case |
+|---|---|---:|---|
+| holdout | ambiguous_not_clarified | 3/3 | `h-amb-002` |
+| hard | aggregation_semantics | 3/3 | `x-agg-004` |
+
+No SQL guard, permission, security or unsupported-refusal failures occurred.
+
+### `h-amb-002` — false refusal
+
+> 最近的销售表现怎么样？
+
+The question is business-related but does not name a metric. The current
+`unknown + no metrics` gate refuses it instead of asking for the metric/time
+range. This is a real single-agent behavior bug, not a multi-step failure.
+
+### `x-agg-004` — wrong aggregation level
+
+> 2025 年周末和工作日的日均 GMV 分别是多少？用 weekend / weekday 标注。
+
+The agent generated `SUM(pay_amount)` grouped by day type, not the average of
+daily GMV. This is an aggregation-semantics error; the rest of the complex SQL
+cases (quarter comparisons, CTE rates, window shares, anti-join, top category
+per channel) passed.
+
+## Test corrections before the final baseline
+
+These were test-quality corrections, not Agent/prompt changes:
+
+- Removed ties/ambiguous ordering: top-2 categories, top-3 channels, explicit
+  secondary sort keys.
+- Made the weekly case explicitly "Monday-start date" and matched gold's
+  timestamp/date representation.
+- Replaced a holdout case using `new_user_count` by `user_level` (dimension not
+  declared for that metric) with `region`.
+- Changed one duplicate holdout question.
+- Hard gold now returns only the columns the question asks for (removed extra
+  amount/count columns), uses percentage points where the question says
+  percentage, and uses explicit `weekend/weekday` labels.
+- Replaced an undefined "users with >=3 orders" hard case with user-level
+  repurchase rate; replaced the new/old refund-rate label case with
+  new-customer refund rate.
+
+No Agent prompt or code was changed between the final holdout/hard runs.
+
+## Conclusion
+
+- **Generalization is good**: 29/30 holdout and 19/20 hard, stable across three
+  runs.
+- **Multi-agent is not justified by these results.** The hard suite did not
+  reveal decomposition or evidence-synthesis failures; the only hard failure is
+  a single-query aggregation-level mistake.
+- **Next fixes should stay single-agent**:
+  1. false refusal → clarify when a question is business-relevant but lacks a
+     metric/time range;
+  2. daily-average semantics → add a deterministic metric/rule for
+     `SUM / COUNT(DISTINCT date)` rather than relying on the prompt.
+- After those fixes, rerun holdout/hard. Multi-agent should only be revisited if
+  a new hard set shows repeatable multi-step failures.
+
+## Reproduction
+
+```bash
+python scripts/build_holdout_hard_suites.py
+python -m app.evals.refresh_expected --suite holdout
+python -m app.evals.refresh_expected --suite hard
+
+python -m app.evals.run --suite holdout --mode agent
+python -m app.evals.run --suite hard --mode agent
+
+python -m app.evals.taxonomy --report app/evals/reports/<report>.json --suite holdout
+```
+
+Reports and timings are written to `app/evals/reports/` (gitignored).

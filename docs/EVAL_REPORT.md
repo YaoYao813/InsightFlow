@@ -76,6 +76,12 @@ pytest tests/unit tests/integration tests/security tests/evals -q
 
 Reports and timings are written to `app/evals/reports/` (gitignored).
 
+## Generalization check
+
+A separate 30-case holdout and 20-case hard suite were added after the full
+suite baseline; see [HOLDOUT_HARD.md](HOLDOUT_HARD.md). They pass 29/30 and
+19/20 across three runs, and do not justify multi-agent work yet.
+
 ## Caveats
 
 - 80/80 on a fixed suite is not a general NL2SQL accuracy claim.
