@@ -79,8 +79,12 @@ Reports and timings are written to `app/evals/reports/` (gitignored).
 ## Generalization check
 
 A separate 30-case holdout and 20-case hard suite were added after the full
-suite baseline; see [HOLDOUT_HARD.md](HOLDOUT_HARD.md). They pass 29/30 and
-19/20 across three runs, and do not justify multi-agent work yet.
+suite baseline; see [HOLDOUT_HARD.md](HOLDOUT_HARD.md). Before the business
+foundation fixes they passed 29/30 and 19/20; after the fixes, 30/30 and 20/20
+in three runs, and `full` remains 80/80. A realistic 24-conversation business suite is in
+[BUSINESS_BASELINE.md](BUSINESS_BASELINE.md); after single-agent foundation
+fixes it passes 10/24, with remaining failures concentrated in attribution and
+trade-off synthesis.
 
 ## Caveats
 

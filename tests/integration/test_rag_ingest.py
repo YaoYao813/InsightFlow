@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import PROJECT_ROOT
 from app.db.models import DataSource
-from app.rag.ingest import build_all_documents
+from app.rag.ingest import build_all_documents, build_query_example_documents
 from app.rag.repository import RagRepository
 from app.rag.retrieval import load_retriever
 from app.semantic.catalog import SemanticCatalog
@@ -29,7 +29,12 @@ async def test_ingest_and_retrieve_semantic_documents(
         docs_root=PROJECT_ROOT,
         include_docs=False,
     )
-    assert len(documents) == 15 + 12 + 9 + 6
+    assert len(documents) == (
+        len(semantic_bundle.metrics)
+        + len(semantic_bundle.glossary)
+        + len(semantic_bundle.warehouse.tables)
+        + len(build_query_example_documents())
+    )
 
     repository = RagRepository(seeded_session)
     stats = await repository.ingest(documents, data_source_id=source.id)

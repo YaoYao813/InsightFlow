@@ -4,7 +4,7 @@
 
 > InsightFlow 只读分析。它不写 FlashMall OLTP、不建活动、不调库存、不进入秒杀主链路。
 
-文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Baseline](docs/BASELINE.md) · [Eval report](docs/EVAL_REPORT.md) · [Holdout/hard](docs/HOLDOUT_HARD.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md) · [Phase 4B](docs/PHASE4B.md) · [Phase 4C](docs/PHASE4C.md) · [Latency](docs/LATENCY.md) · [Phase 6](docs/PHASE6.md) · [Demo](docs/DEMO.md) · [Resume](docs/RESUME.md)
+文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Baseline](docs/BASELINE.md) · [Eval report](docs/EVAL_REPORT.md) · [Holdout/hard](docs/HOLDOUT_HARD.md) · [Business eval](docs/BUSINESS_EVAL.md) · [Business baseline](docs/BUSINESS_BASELINE.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md) · [Phase 4B](docs/PHASE4B.md) · [Phase 4C](docs/PHASE4C.md) · [Latency](docs/LATENCY.md) · [Phase 6](docs/PHASE6.md) · [Demo](docs/DEMO.md) · [Resume](docs/RESUME.md)
 
 ## 当前阶段
 
@@ -88,9 +88,12 @@ python -m app.evals.latency --report app/evals/reports/<full-report>.json
 python -m app.evals.run --suite holdout --mode agent
 python -m app.evals.run --suite hard --mode agent
 python -m app.evals.taxonomy --report app/evals/reports/<report>.json --suite holdout
+
+# 真实业务多轮/归因/权衡
+python -m app.evals.business --suite business
 ```
 
-当前结果：holdout 29/30、hard 19/20，稳定三次；详见
+当前结果：full 80/80、holdout 30/30、hard 20/20（修复后各三次）；business 10/24，详见
 [docs/HOLDOUT_HARD.md](docs/HOLDOUT_HARD.md)。
 
 质量：

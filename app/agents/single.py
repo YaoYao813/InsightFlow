@@ -13,6 +13,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import date
+from decimal import Decimal
 from typing import Any, Protocol
 
 import sqlglot
@@ -78,6 +79,34 @@ _WRITE_REQUEST_TOKENS = (
     "update ",
 )
 _AMBIGUOUS_METRIC_TOKENS = ("表现最好", "哪个最好", "表现如何", "怎么样")
+_BUSINESS_HINTS = (
+    "经营",
+    "销售",
+    "业务",
+    "渠道",
+    "订单",
+    "退款",
+    "用户",
+    "品类",
+    "品牌",
+    "库存",
+    "GMV",
+    "业绩",
+    "表现",
+    "增长",
+    "下降",
+    "利润",
+    "营收",
+    "上周",
+    "本月",
+    "活动",
+    "商品",
+    "客单价",
+    "复购",
+    "新客",
+    "老客",
+)
+_TRADEOFF_HINTS = ("哪个影响更大", "哪个更好", "值得", "优先", "质量", "权衡", "应该", "更值得")
 _TIME_CLARIFICATION_WORDS = (
     "时间",
     "日期",
@@ -168,6 +197,94 @@ def _summarize_result(result: Any) -> str:
     return str(result)[:200]
 
 
+def _format_cell(value: Any, name: str = "") -> str:
+    if value is None:
+        return "无"
+    normalized = name.lower()
+    if isinstance(value, (Decimal, float, int)) and not isinstance(value, bool):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return str(value)
+        if any(token in normalized for token in ("rate", "ratio", "率", "占比")):
+            return f"{number * 100:.2f}%"
+        if abs(number - round(number)) < 1e-9:
+            return f"{int(round(number)):,}"
+        return f"{number:,.2f}"
+    return str(value)
+
+
+def _result_answer(
+    question: str,
+    intent: IntentResult,
+    context: Any,
+    result: Any,
+) -> str:
+    """Turn the executed result into a concise, fact-bearing answer.
+
+    This is deterministic on purpose: the result table is the evidence, and the
+    answer must carry enough of it for a follow-up turn and for a human reader.
+    """
+    columns = [column.name for column in result.columns]
+    rows = result.rows
+    labels = [
+        context.metrics[name].display_name for name in intent.metrics if name in context.metrics
+    ]
+    label = _INTENT_LABELS.get(intent.intent, "查询")
+    if not rows:
+        return (
+            f"已完成{label}，但当前条件下没有数据。"
+            "请检查时间范围或筛选条件是否与数据覆盖范围（2025 年）一致。"
+        )
+
+    header = f"已完成{label}，返回 {result.row_count} 行。"
+    lines = [header]
+    if len(rows) == 1:
+        pairs = [
+            f"{columns[index] if index < len(columns) else f'列{index + 1}'}="
+            f"{_format_cell(value, columns[index] if index < len(columns) else '')}"
+            for index, value in enumerate(rows[0])
+        ]
+        lines.append("结果：" + "；".join(pairs))
+    else:
+        preview = rows[:6]
+        for row in preview:
+            pairs = [
+                f"{columns[index] if index < len(columns) else f'列{index + 1}'}: "
+                f"{_format_cell(value, columns[index] if index < len(columns) else '')}"
+                for index, value in enumerate(row)
+            ]
+            lines.append("- " + "；".join(pairs))
+        if len(rows) > len(preview):
+            lines.append(f"（仅展示前 {len(preview)} 行，共 {len(rows)} 行）")
+
+        numeric_indexes = [
+            index
+            for index in range(len(columns))
+            if all(
+                isinstance(row[index], (Decimal, float, int)) and not isinstance(row[index], bool)
+                for row in rows
+                if index < len(row)
+            )
+        ]
+        if len(numeric_indexes) == 1 and intent.intent in {"metric_query", "detail"}:
+            index = numeric_indexes[0]
+            name = columns[index]
+            normalized = name.lower()
+            if not any(
+                token in normalized for token in ("rate", "ratio", "率", "占比", "aov", "price")
+            ):
+                total = sum(float(row[index]) for row in rows)
+                lines.append(f"{name} 合计：{_format_cell(total, name)}")
+
+    if labels:
+        lines.append(f"使用指标：{'、'.join(labels)}。")
+    if result.truncated:
+        lines.append("结果已按行数上限截断。")
+    lines.append("SQL 已通过只读安全治理。")
+    return "\n".join(lines)
+
+
 def _safe_arguments(args: Any) -> dict[str, Any]:
     payload = args.model_dump(mode="json")
     for key, value in list(payload.items()):
@@ -179,6 +296,30 @@ def _safe_arguments(args: Any) -> dict[str, Any]:
 def _is_write_request(question: str) -> bool:
     lowered = question.lower()
     return any(token in lowered for token in _WRITE_REQUEST_TOKENS)
+
+
+def _is_business_question(question: str) -> bool:
+    return any(token in question for token in _BUSINESS_HINTS)
+
+
+def _match_metrics(text: str, context: Any) -> list[str]:
+    """Match metric names/display names, preferring the longest label."""
+    lowered = text.lower()
+    candidates: list[tuple[str, str]] = []
+    for name, spec in context.metrics.items():
+        for label in (spec.display_name, name):
+            if label and label.lower() in lowered:
+                candidates.append((label, name))
+    candidates.sort(key=lambda item: len(item[0]), reverse=True)
+    consumed = lowered
+    matched: list[str] = []
+    for label, name in candidates:
+        if label.lower() not in consumed:
+            continue
+        if name not in matched:
+            matched.append(name)
+        consumed = consumed.replace(label.lower(), "")
+    return matched
 
 
 def _derive_time_range(question: str) -> TimeRange | None:
@@ -382,8 +523,44 @@ class _AgentRun:
         self._record("intent_llm", llm_started)
         parsed = IntentResult.model_validate(parse_json_object(response.content))
         intent = self._normalize_intent(parsed, context)
+        if not intent.metrics:
+            inferred = self._infer_metrics(context)
+            if inferred:
+                updates: dict[str, Any] = {
+                    "metrics": inferred[:6],
+                    "intent": "metric_query" if intent.intent == "unknown" else intent.intent,
+                }
+                if intent.time_range is None and not any(
+                    token in self.question for token in _RELATIVE_TIME_TOKENS
+                ):
+                    updates["time_range"] = TimeRange(
+                        start=date(2025, 1, 1), end=date(2025, 12, 31)
+                    )
+                if any(token in self.question for token in _TRADEOFF_HINTS) or (
+                    not any(token in self.question for token in _RELATIVE_TIME_TOKENS)
+                    and not any(token in self.question for token in _AMBIGUOUS_METRIC_TOKENS)
+                ):
+                    updates.update(
+                        {
+                            "needs_clarification": False,
+                            "clarification_question": None,
+                            "clarification_options": [],
+                        }
+                    )
+                intent = intent.model_copy(update=updates)
         update: dict[str, Any] = {"intent": intent, **self._usage(state, response)}
-        if not intent.metrics and (intent.intent == "unknown" or not self._has_rag_evidence(state)):
+        if not intent.metrics and _is_business_question(self.question):
+            clarification = Clarification(
+                question=intent.clarification_question
+                or "这是一个经营分析问题，请说明要看的指标（如 GMV、订单数、退款率）和时间范围。",
+                options=intent.clarification_options
+                or ["2025 全年", "2025 年 11 月", "按渠道分析"],
+            )
+            update["clarification"] = clarification
+            await self.status("clarifying", "缺少指标或时间范围，需要澄清")
+        elif not intent.metrics and (
+            intent.intent == "unknown" or not self._has_rag_evidence(state)
+        ):
             refusal = Refusal(
                 reason=("没有找到与这个问题相关的指标、表或业务文档依据，无法生成可信的只读查询。"),
                 suggestions=[
@@ -413,6 +590,20 @@ class _AgentRun:
             hit.score > 0 and hit.source_type in {"metric", "glossary", "schema", "query_example"}
             for hit in state.get("rag_hits", [])
         )
+
+    def _infer_metrics(self, context: Any) -> list[str]:
+        matched = _match_metrics(self.question, context)
+        if matched:
+            return matched[:6]
+        if "老客" in self.question or "老用户" in self.question:
+            return []
+        history_text = " ".join(
+            str(message.get("content", ""))
+            for message in self.history
+            if message.get("role") in {"user", "assistant"}
+        )
+        inferred = _match_metrics(history_text, context)
+        return inferred[:6] if 1 <= len(inferred) <= 3 else []
 
     def _normalize_intent(self, intent: IntentResult, context: Any) -> IntentResult:
         name_map: dict[str, str] = {}
@@ -459,10 +650,8 @@ class _AgentRun:
             clarification_question = None
             options = []
 
-        if time_range is None and not needs_clarification and metrics:
-            needs_clarification = True
-            clarification_question = "请指定时间范围。数据覆盖 2025-01-01 至 2025-12-31。"
-            options = options or ["2025 全年", "2025 年 12 月", "其他（请说明）"]
+        if time_range is None and metrics and not needs_clarification:
+            time_range = TimeRange(start=date(2025, 1, 1), end=date(2025, 12, 31))
 
         if (
             time_range is not None
@@ -474,6 +663,17 @@ class _AgentRun:
                 "数据只覆盖 2025-01-01 至 2025-12-31，请选择该范围内的时间范围。"
             )
             options = ["2025 全年", "2025 年 11 月", "其他（请说明）"]
+
+        if (
+            metrics
+            and time_range is not None
+            and any(token in self.question for token in _TRADEOFF_HINTS)
+        ):
+            # Business trade-off questions are answerable with an explicit
+            # comparison basis; do not stop at "which metric do you mean?".
+            needs_clarification = False
+            clarification_question = None
+            options = []
 
         if (
             not metrics
@@ -662,22 +862,7 @@ class _AgentRun:
         context = state["generation_context"]
         if result is None:
             raise ToolError("query result is missing")
-        labels = [
-            context.metrics[name].display_name for name in intent.metrics if name in context.metrics
-        ]
-        label = _INTENT_LABELS.get(intent.intent, "查询")
-        if result.row_count == 0:
-            answer = (
-                f"已完成{label}，但当前条件下没有数据。"
-                "请检查时间范围或筛选条件是否与数据覆盖范围（2025 年）一致。"
-            )
-        else:
-            answer = f"已完成{label}，返回 {result.row_count} 行。"
-            if labels:
-                answer += f"使用指标：{'、'.join(labels)}。"
-            answer += " SQL 已通过只读安全治理，明细见表格。"
-        if result.truncated:
-            answer += " 结果已按行数上限截断。"
+        answer = _result_answer(self.question, intent, context, result)
         self._record("analyze", started)
         return {"answer": answer}
 

@@ -62,6 +62,9 @@ def build_intent_messages(
 可用指标：{metric_names}
 可用维度：{", ".join(sorted(context.available_dimensions)) or "无"}
 
+语义层术语（可用于把业务词映射到维度值）：
+{context.glossary_text or "（无）"}
+
 会话历史：
 {context.history_text or "（无）"}
 
@@ -114,6 +117,9 @@ def build_sql_messages(
 
 意图解析：
 {intent_json}
+
+语义层术语（可用于把业务词映射到维度值）：
+{context.glossary_text or "（无）"}
 
 会话历史：
 {context.history_text or "（无）"}

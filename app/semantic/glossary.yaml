@@ -82,3 +82,45 @@ terms:
     examples: 11 月 GMV 110 万、10 月 100 万，环比 +10%
     owner: finance
     status: approved
+
+  - term: 活动会场
+    synonyms: [活动渠道]
+    definition: 渠道名称之一，对应 dim_channel.channel_name = '活动会场'
+    examples: 活动会场 GMV 指该渠道下的订单实付金额
+    owner: operations
+    status: approved
+
+  - term: 自然流量
+    synonyms: [自然渠道]
+    definition: 渠道名称之一，对应 dim_channel.channel_name = '自然流量'
+    examples: 自然流量是站内自然访问带来的订单
+    owner: operations
+    status: approved
+
+  - term: 信息流广告
+    synonyms: [信息流]
+    definition: 渠道名称之一，对应 dim_channel.channel_name = '信息流广告'
+    examples: 信息流广告属于广告渠道
+    owner: operations
+    status: approved
+
+  - term: 搜索引擎
+    synonyms: [搜索渠道]
+    definition: 渠道名称之一，对应 dim_channel.channel_name = '搜索引擎'
+    examples: 搜索引擎属于广告渠道
+    owner: operations
+    status: approved
+
+  - term: 社交媒体
+    synonyms: [社媒]
+    definition: 渠道名称之一，对应 dim_channel.channel_name = '社交媒体'
+    examples: 社交媒体属于私域渠道
+    owner: operations
+    status: approved
+
+  - term: 私域社群
+    synonyms: [私域]
+    definition: 渠道名称之一，对应 dim_channel.channel_name = '私域社群'
+    examples: 私域社群属于私域渠道
+    owner: operations
+    status: approved

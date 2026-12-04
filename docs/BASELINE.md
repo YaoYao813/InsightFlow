@@ -195,3 +195,11 @@ but do not eliminate, LLM nondeterminism.
   made "净 GMV" clarify instead of answer.
 - Test suite: **190 passed, 2 skipped** (including UI static tests).
 - Details: [LATENCY.md](LATENCY.md).
+
+## Post business-foundation fixes
+
+- Full suite: **80/80**, avg 1535 ms, P95 2355 ms.
+- Holdout: **30/30** in three runs; hard: **20/20** in three runs.
+- Business conversations: 10/24 after synthesis/clarify fixes; remaining
+  failures are attribution/trade-off synthesis (see [BUSINESS_BASELINE.md](BUSINESS_BASELINE.md)).
+- Test suite: **203 passed, 2 skipped**.

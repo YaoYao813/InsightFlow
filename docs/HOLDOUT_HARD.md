@@ -89,10 +89,26 @@ These were test-quality corrections, not Agent/prompt changes:
 
 No Agent prompt or code was changed between the final holdout/hard runs.
 
+
+## Post-fix regression
+
+After the single-agent foundation fixes (result synthesis, follow-up metric
+inference, clarify/refuse policy, default time window, channel glossary):
+
+- `full`: **80/80**, avg 1535 ms, P95 2355 ms.
+- `holdout`: **30/30** in all three post-fix runs (avg 1447-1587 ms,
+  P95 1851-2174 ms).
+- `hard`: **20/20** in all three post-fix runs (avg 1642-1829 ms,
+  P95 2053-2398 ms).
+
+The previously failing `h-amb-002` and `x-agg-004` now pass. This does not
+weaken the need for the business suite: holdout/hard are still single-turn
+SQL-shaped cases. The business suite remains the gate for multi-agent.
+
 ## Conclusion
 
-- **Generalization is good**: 29/30 holdout and 19/20 hard, stable across three
-  runs.
+- **Generalization is good**: initially 29/30 holdout and 19/20 hard; after the
+  business foundation fixes, 30/30 and 20/20 in three runs.
 - **Multi-agent is not justified by these results.** The hard suite did not
   reveal decomposition or evidence-synthesis failures; the only hard failure is
   a single-query aggregation-level mistake.

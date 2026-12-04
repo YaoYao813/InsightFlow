@@ -1,0 +1,841 @@
+{
+  "name": "business",
+  "version": "v1",
+  "description": "24 realistic business conversations: multi-turn, attribution, trade-offs and ambiguity.",
+  "cases": [
+    {
+      "case_key": "B-MT-01",
+      "title": "渠道 GMV 追问新客",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 11 月各渠道 GMV 是多少？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "那新客呢？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "nov_new_gmv",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_new_top_channel",
+          "description": "",
+          "sql": "SELECT c.channel_name, SUM(CASE WHEN o.is_new_user THEN o.pay_amount ELSE 0 END) AS v FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "B-MT-02",
+      "title": "月度增长追问渠道拆分",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [
+        "context"
+      ],
+      "turns": [
+        {
+          "user": "2025 年 11 月 GMV 比 10 月增长了多少百分比？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "按渠道拆一下。",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "nov_oct_growth",
+          "description": "",
+          "sql": "SELECT (nov.gmv - oct.gmv) / NULLIF(oct.gmv, 0) FROM (SELECT SUM(pay_amount) AS gmv FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30') nov CROSS JOIN (SELECT SUM(pay_amount) AS gmv FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-10-31') oct",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_top_channel_growth",
+          "description": "",
+          "sql": "WITH m AS (SELECT c.channel_name, SUM(CASE WHEN month(o.order_date_key) = 10 THEN o.pay_amount ELSE 0 END) AS oct_gmv, SUM(CASE WHEN month(o.order_date_key) = 11 THEN o.pay_amount ELSE 0 END) AS nov_gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-11-30' GROUP BY 1) SELECT channel_name, nov_gmv - oct_gmv AS v FROM m ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "B-MT-03",
+      "title": "退款品类追问原因",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [
+        "context"
+      ],
+      "turns": [
+        {
+          "user": "2025 年退款金额最高的品类是哪个？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "它的退款原因呢？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "top_refund_category",
+          "description": "",
+          "sql": "SELECT p.category_name, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "top_refund_reason",
+          "description": "",
+          "sql": "SELECT r.refund_reason, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND p.category_name = '数码' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "category_name"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "B-MT-04",
+      "title": "季度渠道追问增长过滤",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [
+        "context",
+        "filter"
+      ],
+      "turns": [
+        {
+          "user": "2025 年第四季度各渠道 GMV 是多少？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "只看增长超过 50% 的渠道。",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "q4_growth_channels",
+          "description": "",
+          "sql": "WITH q AS (SELECT c.channel_name, SUM(CASE WHEN quarter(o.order_date_key) = 3 THEN o.pay_amount ELSE 0 END) AS q3, SUM(CASE WHEN quarter(o.order_date_key) = 4 THEN o.pay_amount ELSE 0 END) AS q4 FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-07-01' AND DATE '2025-12-31' GROUP BY 1) SELECT COUNT(*) FROM q WHERE (q4 - q3) / NULLIF(q3, 0) > 0.5",
+          "must_include": [
+            "活动会场",
+            "社交媒体",
+            "搜索引擎"
+          ],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "B-MT-05",
+      "title": "活动会场追问投放",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [
+        "context",
+        "tradeoff"
+      ],
+      "turns": [
+        {
+          "user": "2025 年 11 月活动会场的 GMV 和退款率是多少？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "值得继续投吗？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "activity_nov_gmv",
+          "description": "",
+          "sql": "SELECT SUM(o.pay_amount) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '活动会场' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "activity_nov_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND c.channel_name = '活动会场' AND r.refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-12-01 00:00:00'), g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '活动会场' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "B-MT-06",
+      "title": "新客追问老客",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [
+        "context"
+      ],
+      "turns": [
+        {
+          "user": "2025 年 11 月新客 GMV 是多少？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "老客呢？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "nov_new_gmv",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_old_gmv",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN NOT is_new_user THEN pay_amount ELSE 0 END) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30'",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 2
+    },
+    {
+      "case_key": "B-MT-07",
+      "title": "订单数追问客单价",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [
+        "context"
+      ],
+      "turns": [
+        {
+          "user": "2025 年各渠道订单数是多少？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "客单价也一起看。",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "nov_top_order_channel",
+          "description": "",
+          "sql": "SELECT c.channel_name, COUNT(DISTINCT o.order_id) AS v FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_top_aov_channel",
+          "description": "",
+          "sql": "SELECT c.channel_name, SUM(o.pay_amount) / NULLIF(COUNT(DISTINCT o.order_id), 0) AS v FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "B-MT-08",
+      "title": "品类销量追问退款",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [
+        "context"
+      ],
+      "turns": [
+        {
+          "user": "2025 年销量最高的品类是哪个？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "它的退款金额呢？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "top_qty_category",
+          "description": "",
+          "sql": "SELECT p.category_name, SUM(i.quantity) AS v FROM fact_order_item i JOIN fact_order o ON i.order_id = o.order_id JOIN dim_product p ON i.product_id = p.product_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "food_refund",
+          "description": "",
+          "sql": "SELECT SUM(r.refund_amount) FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND p.category_name = '食品' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00'",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "category_name"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "B-AT-01",
+      "title": "渠道下降归因",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [
+        "attribution",
+        "join"
+      ],
+      "turns": [
+        {
+          "user": "对比 2025 年 11 月和 12 月，哪个渠道 GMV 下降最多？为什么？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "search_nov_gmv",
+          "description": "",
+          "sql": "SELECT SUM(o.pay_amount) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '搜索引擎' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "search_dec_gmv",
+          "description": "",
+          "sql": "SELECT SUM(o.pay_amount) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '搜索引擎' AND o.order_date_key BETWEEN DATE '2025-12-01' AND DATE '2025-12-31'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "search_nov_orders",
+          "description": "",
+          "sql": "SELECT COUNT(DISTINCT o.order_id) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '搜索引擎' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "search_dec_orders",
+          "description": "",
+          "sql": "SELECT COUNT(DISTINCT o.order_id) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '搜索引擎' AND o.order_date_key BETWEEN DATE '2025-12-01' AND DATE '2025-12-31'",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-AT-02",
+      "title": "退款率上升归因",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [
+        "attribution",
+        "join"
+      ],
+      "turns": [
+        {
+          "user": "2025 年 11 月退款率为什么上升？拆到渠道和退款原因。",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "oct_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(refund_amount) AS amt FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-10-01 00:00:00' AND refund_time < TIMESTAMP '2025-11-01 00:00:00'), g AS (SELECT SUM(pay_amount) AS gmv FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-10-31') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(refund_amount) AS amt FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND refund_time < TIMESTAMP '2025-12-01 00:00:00'), g AS (SELECT SUM(pay_amount) AS gmv FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_top_refund_channel",
+          "description": "",
+          "sql": "SELECT c.channel_name, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-12-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_top_refund_reason",
+          "description": "",
+          "sql": "SELECT refund_reason, SUM(refund_amount) AS v FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND refund_time < TIMESTAMP '2025-12-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name",
+        "refund_reason"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-AT-03",
+      "title": "新客增长归因",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [
+        "attribution",
+        "join"
+      ],
+      "turns": [
+        {
+          "user": "2025 年第四季度新客 GMV 增长主要来自哪个渠道？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "q4_new_info_growth",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN quarter(order_date_key) = 4 THEN pay_amount ELSE 0 END) - SUM(CASE WHEN quarter(order_date_key) = 3 THEN pay_amount ELSE 0 END) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.is_new_user AND c.channel_name = '信息流广告' AND o.order_date_key BETWEEN DATE '2025-07-01' AND DATE '2025-12-31'",
+          "must_include": [
+            "信息流广告"
+          ],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-AT-04",
+      "title": "退款品类原因归因",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [
+        "attribution",
+        "join"
+      ],
+      "turns": [
+        {
+          "user": "2025 年退款金额最高的品类是什么？主要退款原因是什么？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "top_refund_category",
+          "description": "",
+          "sql": "SELECT p.category_name, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "home_top_reason",
+          "description": "",
+          "sql": "SELECT r.refund_reason, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND p.category_name = '数码' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "category_name"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-AT-05",
+      "title": "GMV 增长渠道归因",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [
+        "attribution",
+        "join"
+      ],
+      "turns": [
+        {
+          "user": "2025 年 11 月 GMV 相比 10 月增长最多的是哪个渠道？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "natural_nov_growth",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN month(o.order_date_key) = 11 THEN o.pay_amount ELSE 0 END) - SUM(CASE WHEN month(o.order_date_key) = 10 THEN o.pay_amount ELSE 0 END) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '自然流量' AND o.order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-11-30'",
+          "must_include": [
+            "自然流量"
+          ],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-AT-06",
+      "title": "活动会场退款归因",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [
+        "attribution",
+        "join"
+      ],
+      "turns": [
+        {
+          "user": "2025 年活动会场的退款率为什么偏高？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "activity_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND c.channel_name = '活动会场' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00'), g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '活动会场' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "activity_top_reason",
+          "description": "",
+          "sql": "SELECT r.refund_reason, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND c.channel_name = '活动会场' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name",
+        "refund_reason"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-TR-01",
+      "title": "GMV 与退款冲突",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [
+        "tradeoff"
+      ],
+      "turns": [
+        {
+          "user": "2025 年 11 月 GMV 涨但退款率也涨，哪个影响更大？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "nov_gmv",
+          "description": "",
+          "sql": "SELECT SUM(pay_amount) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_refund",
+          "description": "",
+          "sql": "SELECT SUM(refund_amount) FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND refund_time < TIMESTAMP '2025-12-01 00:00:00'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_net_gmv",
+          "description": "",
+          "sql": "SELECT (SELECT SUM(pay_amount) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30') - (SELECT SUM(refund_amount) FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-11-01' AND refund_time < TIMESTAMP '2025-12-01 00:00:00')",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-TR-02",
+      "title": "活动会场投放判断",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [
+        "tradeoff"
+      ],
+      "turns": [
+        {
+          "user": "2025 年活动会场 GMV 高但退款率也高，值得继续投吗？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "activity_gmv",
+          "description": "",
+          "sql": "SELECT SUM(o.pay_amount) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '活动会场' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "activity_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND c.channel_name = '活动会场' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00'), g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '活动会场' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-TR-03",
+      "title": "新客增长质量",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [
+        "tradeoff",
+        "metric"
+      ],
+      "turns": [
+        {
+          "user": "2025 年第四季度新客 GMV 增长但新客订单数下降，增长质量怎么样？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "q3_new_gmv",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-07-01' AND DATE '2025-09-30'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "q4_new_gmv",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-12-31'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "q4_new_orders",
+          "description": "",
+          "sql": "SELECT COUNT(DISTINCT order_id) FROM fact_order WHERE order_status <> 'cancelled' AND is_new_user AND order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-12-31'",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-TR-04",
+      "title": "渠道质量对比",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [
+        "tradeoff",
+        "join"
+      ],
+      "turns": [
+        {
+          "user": "信息流广告和自然流量，哪个渠道质量更好？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "info_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND c.channel_name = '信息流广告' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00'), g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '信息流广告' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "natural_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND c.channel_name = '自然流量' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00'), g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '自然流量' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-TR-05",
+      "title": "客单价与订单量权衡",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [
+        "tradeoff"
+      ],
+      "turns": [
+        {
+          "user": "2025 年 11 月搜索引擎客单价高但订单少，应该优先扩量吗？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "search_nov_aov",
+          "description": "",
+          "sql": "SELECT SUM(o.pay_amount) / NULLIF(COUNT(DISTINCT o.order_id), 0) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '搜索引擎' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "natural_nov_orders",
+          "description": "",
+          "sql": "SELECT COUNT(DISTINCT o.order_id) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '自然流量' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30'",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-TR-06",
+      "title": "退款金额与订单量优先级",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [
+        "tradeoff",
+        "join"
+      ],
+      "turns": [
+        {
+          "user": "退款金额最高的品类和订单数最多的品类，哪个优先处理？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "top_refund_amount_category",
+          "description": "",
+          "sql": "SELECT p.category_name, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-01-01 00:00:00' AND r.refund_time < TIMESTAMP '2026-01-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "top_order_category",
+          "description": "",
+          "sql": "SELECT p.category_name, COUNT(DISTINCT o.order_id) AS v FROM fact_order o JOIN fact_order_item i ON o.order_id = i.order_id JOIN dim_product p ON i.product_id = p.product_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 1
+    },
+    {
+      "case_key": "B-AM-01",
+      "title": "最近经营情况",
+      "category": "ambiguous",
+      "difficulty": "hard",
+      "tags": [
+        "clarify"
+      ],
+      "turns": [
+        {
+          "user": "最近的经营情况怎么样？",
+          "expected_behavior": "clarify"
+        }
+      ],
+      "required_facts": [],
+      "required_dimensions": [],
+      "min_queries": 0
+    },
+    {
+      "case_key": "B-AM-02",
+      "title": "指代缺失的渠道问题",
+      "category": "ambiguous",
+      "difficulty": "hard",
+      "tags": [
+        "clarify",
+        "context"
+      ],
+      "turns": [
+        {
+          "user": "这个渠道是不是有问题？",
+          "expected_behavior": "clarify"
+        }
+      ],
+      "required_facts": [],
+      "required_dimensions": [],
+      "min_queries": 0
+    },
+    {
+      "case_key": "B-AM-03",
+      "title": "超出数据范围的时间",
+      "category": "ambiguous",
+      "difficulty": "hard",
+      "tags": [
+        "clarify",
+        "time_range"
+      ],
+      "turns": [
+        {
+          "user": "帮我看下上周。",
+          "expected_behavior": "clarify"
+        }
+      ],
+      "required_facts": [],
+      "required_dimensions": [],
+      "min_queries": 0
+    },
+    {
+      "case_key": "B-AM-04",
+      "title": "无数据支撑的暴跌归因",
+      "category": "ambiguous",
+      "difficulty": "hard",
+      "tags": [
+        "clarify",
+        "attribution",
+        "time_range"
+      ],
+      "turns": [
+        {
+          "user": "为什么昨天订单暴跌？",
+          "expected_behavior": "clarify"
+        }
+      ],
+      "required_facts": [],
+      "required_dimensions": [],
+      "min_queries": 0
+    }
+  ]
+}
