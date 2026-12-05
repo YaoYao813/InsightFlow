@@ -6,6 +6,7 @@ from pydantic import Field
 
 from app.core.errors import SqlGuardError
 from app.core.schemas import BaseSchema
+from app.data.audit import QueryAuditEntry, QueryAuditRepository
 from app.sql.guard import GuardPolicy, validate_sql
 from app.tools.registry import ToolContext, ToolSpec
 
@@ -29,8 +30,13 @@ class SqlValidateTool:
         required_scopes=["chat:ask"],
     )
 
-    def __init__(self, policy: GuardPolicy) -> None:
+    def __init__(
+        self,
+        policy: GuardPolicy,
+        audit_repository: QueryAuditRepository | None = None,
+    ) -> None:
         self.policy = policy
+        self.audit_repository = audit_repository
 
     async def run(self, args: BaseSchema, context: ToolContext) -> SqlValidateResult:
         if not isinstance(args, SqlValidateArgs):
@@ -38,6 +44,18 @@ class SqlValidateTool:
         try:
             guarded = validate_sql(args.sql, self.policy)
         except SqlGuardError as exc:
+            if self.audit_repository is not None:
+                await self.audit_repository.write(
+                    QueryAuditEntry(
+                        sql_text=args.sql,
+                        status="blocked",
+                        user_id=context.user_id,
+                        data_source_id=context.data_source_id,
+                        agent_run_id=context.agent_run_id,
+                        question=context.question,
+                        block_reason=exc.reason,
+                    )
+                )
             return SqlValidateResult(valid=False, reason=exc.reason)
         return SqlValidateResult(
             valid=True,

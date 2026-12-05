@@ -75,6 +75,20 @@ Role flags (Alembic `0002_security_hardening`):
 - Redis outages fail open for availability (logged); permission decisions never
   fail open.
 
+## Multi-agent security regression
+
+`tests/security/test_multi_agent_security.py` runs the real multi-agent runner
+with a fake LLM but real tools, executor, policy repository and audit table:
+
+- operations role under parallel sub-queries sees only channels 1–3;
+- `dim_user.email_masked` stays partially masked in sub-query results;
+- two allowed sub-queries produce two `query_audit` rows;
+- Planner write steps are dropped before execution;
+- a guard-rejected SQL attempt is audited as `blocked`, then the repaired SQL is
+  audited as `allowed`;
+- role-gated glossary terms (e.g. finance-only 退款率 for operations) are omitted
+  from the context and Planner prompt.
+
 ## PostgreSQL CI
 
 - `.github/workflows/ci.yml` runs the full SQLite suite plus a PostgreSQL 16
@@ -95,6 +109,7 @@ Role flags (Alembic `0002_security_hardening`):
   until those features exist.
 - Tests: `tests/security/test_sql_governance.py`,
   `tests/security/test_tool_access.py`, `tests/security/test_rls_masking.py`,
+  `tests/security/test_multi_agent_security.py`,
   `tests/integration/test_security_check.py`,
   `tests/integration/test_data_source_rbac.py`,
   `tests/integration/test_auth.py`, `tests/integration/test_audit_api.py`.

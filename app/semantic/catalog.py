@@ -82,10 +82,29 @@ class SemanticCatalog:
         matched = [item for item in scored if item[2] > 0]
         return (matched or scored)[:top_k]
 
-    def search_glossary(self, question: str, *, top_k: int = 6) -> list[GlossaryTermSpec]:
+    def search_glossary(
+        self,
+        question: str,
+        *,
+        top_k: int = 6,
+        roles: list[str] | None = None,
+    ) -> list[GlossaryTermSpec]:
         lowered = question.lower()
+        accessible = set(self.accessible_metrics(roles)) if roles is not None else None
         scored: list[tuple[int, GlossaryTermSpec]] = []
         for term in self.bundle.glossary:
+            if accessible is not None:
+                metric_names = {
+                    name
+                    for name, spec in self.metrics.items()
+                    if term.term.lower() in {name.lower(), spec.display_name.lower()}
+                    or any(
+                        synonym.lower() in {name.lower(), spec.display_name.lower()}
+                        for synonym in term.synonyms
+                    )
+                }
+                if metric_names and not metric_names.intersection(accessible):
+                    continue
             score = 0
             if term.term.lower() in lowered:
                 score += 5

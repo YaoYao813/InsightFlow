@@ -119,7 +119,7 @@ class ContextAssembler:
             self.catalog.bundle.warehouse.tables
         )
         schema = self.catalog.schema(selected_names)
-        glossary = self.catalog.search_glossary(question)
+        glossary = self.catalog.search_glossary(question, roles=user.roles)
         dimensions = sorted({dim for spec in accessible.values() for dim in spec.dimensions})
 
         citations: list[ContextEvidence] = []

@@ -314,10 +314,10 @@ def _precomputed_intent(step: PlanStep) -> IntentResult | None:
     )
 
 
-def _glossary_text(catalog: SemanticCatalog, text: str) -> str:
+def _glossary_text(catalog: SemanticCatalog, text: str, roles: list[str]) -> str:
     lowered = text.lower()
     lines = []
-    for term in catalog.bundle.glossary:
+    for term in catalog.search_glossary(text, top_k=8, roles=roles):
         if term.term.lower() in lowered or any(
             synonym and synonym.lower() in lowered for synonym in term.synonyms
         ):
@@ -667,7 +667,9 @@ class MultiAgentRunner:
                 dimensions=", ".join(
                     sorted({dim for spec in accessible.values() for dim in spec.dimensions})
                 ),
-                glossary_text=_glossary_text(self.catalog, question + " " + _history_text(history)),
+                glossary_text=_glossary_text(
+                    self.catalog, question + " " + _history_text(history), user.roles
+                ),
             )
             plan: PlanResult | None = None
             plan_response: LlmResponse | None = None

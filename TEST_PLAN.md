@@ -237,6 +237,9 @@
 | MA-10 | 权限 | 子 Agent 不能绕过 RBAC/RLS |
 | MA-11 | 自动路由 | 简单查询走单 Agent；归因/权衡/追问走 multi；写请求仍拒绝 |
 | MA-12 | 路由回退 | Planner 失败时使用确定性单步计划，不丢失结论层 |
+| MA-13 | 并行子查询 RLS | operations 走 multi，所有子查询只返回授权渠道 |
+| MA-14 | 并行子查询脱敏 | 邮箱/手机号在子查询结果和综合证据中仍为 masked |
+| MA-15 | 多 Agent 审计 | 每个子查询 allowed/blocked 都写 `query_audit` |
 
 ---
 

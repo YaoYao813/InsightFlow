@@ -207,7 +207,7 @@ def build_default_registry(
     semantic_catalog = catalog or get_catalog()
     registry = ToolRegistry()
     registry.register(SqlExecuteTool(executor, audit_repository, policy_provider=policy_provider))
-    registry.register(SqlValidateTool(executor.policy))
+    registry.register(SqlValidateTool(executor.policy, audit_repository))
     registry.register(MetricLookupTool(semantic_catalog))
     registry.register(SchemaLookupTool(semantic_catalog))
     registry.register(SemanticSearchTool(semantic_catalog))

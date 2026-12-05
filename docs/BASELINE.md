@@ -230,4 +230,4 @@ but do not eliminate, LLM nondeterminism.
 - Frozen business holdout: **10/14** after evidence-selection and suite
   corrections; the four remaining failures are documented in
   [BUSINESS_HOLDOUT.md](BUSINESS_HOLDOUT.md).
-- Test suite: **231 passed, 2 skipped**.
+- Test suite: **235 passed, 2 skipped**.
