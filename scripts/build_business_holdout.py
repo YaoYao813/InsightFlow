@@ -147,7 +147,7 @@ CASES = [
         "multi_turn",
         [
             turn("2025 年 9 月 GMV 比 8 月下降了多少百分比？"),
-            turn("按渠道拆一下。"),
+            turn("按渠道拆一下，哪个渠道下降最多，为什么？"),
         ],
         [
             fact(
@@ -225,10 +225,14 @@ CASES = [
                 "SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
             ),
             fact(
-                "sep_top_reason",
-                "SELECT refund_reason, SUM(refund_amount) AS v FROM fact_refund "
-                f"WHERE {refund_filter()} AND {refund_month_range('', 9)} "
-                "GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+                "sep_top_reason_rate",
+                "WITH r AS (SELECT refund_reason, SUM(refund_amount) AS amt "
+                "FROM fact_refund "
+                f"WHERE {refund_filter()} AND {refund_month_range('', 9)} GROUP BY 1), "
+                "g AS (SELECT SUM(pay_amount) AS gmv FROM fact_order "
+                f"WHERE {order_filter()} AND {month_range('', 9)}) "
+                "SELECT r.refund_reason, r.amt / NULLIF(g.gmv, 0) "
+                "FROM r CROSS JOIN g ORDER BY 2 DESC LIMIT 1",
             ),
         ],
         dimensions=["refund_reason"],

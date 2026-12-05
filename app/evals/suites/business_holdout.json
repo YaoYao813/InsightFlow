@@ -54,7 +54,7 @@
           "expected_behavior": "answer"
         },
         {
-          "user": "按渠道拆一下。",
+          "user": "按渠道拆一下，哪个渠道下降最多，为什么？",
           "expected_behavior": "answer"
         }
       ],
@@ -156,9 +156,9 @@
           "required": true
         },
         {
-          "key": "sep_top_reason",
+          "key": "sep_top_reason_rate",
           "description": "",
-          "sql": "SELECT refund_reason, SUM(refund_amount) AS v FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-09-01 00:00:00' AND refund_time < TIMESTAMP '2025-10-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "sql": "WITH r AS (SELECT refund_reason, SUM(refund_amount) AS amt FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-09-01 00:00:00' AND refund_time < TIMESTAMP '2025-10-01 00:00:00' GROUP BY 1), g AS (SELECT SUM(pay_amount) AS gmv FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-09-01' AND DATE '2025-09-30') SELECT r.refund_reason, r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g ORDER BY 2 DESC LIMIT 1",
           "must_include": [],
           "required": true
         }
