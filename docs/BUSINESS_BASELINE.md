@@ -166,7 +166,13 @@ questions pay the multi-agent cost. Forced `single`/`multi` modes remain for
 comparison. See [MULTI_AGENT.md](MULTI_AGENT.md) for other suites and the
 routing gate.
 
-## 7. Reproduce
+## 7. Frozen holdout
+
+A 14-case business holdout is in [BUSINESS_HOLDOUT.md](BUSINESS_HOLDOUT.md).
+It is intentionally separate from the tuning set; baseline is **9/14** and its
+failures are not being used to tune prompts/templates.
+
+## 8. Reproduce
 
 ```bash
 python scripts/build_business_suite.py

@@ -4,7 +4,7 @@
 
 > InsightFlow 只读分析。它不写 FlashMall OLTP、不建活动、不调库存、不进入秒杀主链路。
 
-文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Baseline](docs/BASELINE.md) · [Eval report](docs/EVAL_REPORT.md) · [Holdout/hard](docs/HOLDOUT_HARD.md) · [Business eval](docs/BUSINESS_EVAL.md) · [Business baseline](docs/BUSINESS_BASELINE.md) · [Multi-agent](docs/MULTI_AGENT.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md) · [Phase 4B](docs/PHASE4B.md) · [Phase 4C](docs/PHASE4C.md) · [Latency](docs/LATENCY.md) · [Phase 6](docs/PHASE6.md) · [Demo](docs/DEMO.md) · [Resume](docs/RESUME.md)
+文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Baseline](docs/BASELINE.md) · [Eval report](docs/EVAL_REPORT.md) · [Holdout/hard](docs/HOLDOUT_HARD.md) · [Business eval](docs/BUSINESS_EVAL.md) · [Business baseline](docs/BUSINESS_BASELINE.md) · [Multi-agent](docs/MULTI_AGENT.md) · [Business holdout](docs/BUSINESS_HOLDOUT.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md) · [Phase 4B](docs/PHASE4B.md) · [Phase 4C](docs/PHASE4C.md) · [Latency](docs/LATENCY.md) · [Phase 6](docs/PHASE6.md) · [Demo](docs/DEMO.md) · [Resume](docs/RESUME.md)
 
 ## 当前阶段
 

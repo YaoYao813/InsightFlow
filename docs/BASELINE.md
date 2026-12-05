@@ -227,4 +227,4 @@ but do not eliminate, LLM nondeterminism.
   Final merge gate: business **24/24** (avg 3567 ms), full **80/80**
   (1089 ms / P95 1852 ms), holdout **30/30** (1225 / 2508), hard **20/20**
   (1350 / 1944). See [MULTI_AGENT.md](MULTI_AGENT.md).
-- Test suite: **227 passed, 2 skipped**.
+- Test suite: **230 passed, 2 skipped**.
