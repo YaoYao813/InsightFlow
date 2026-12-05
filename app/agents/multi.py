@@ -16,6 +16,7 @@ import asyncio
 import re
 import time
 import uuid
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, ValidationError
@@ -324,10 +325,61 @@ def _glossary_text(catalog: SemanticCatalog, text: str) -> str:
     return "\n".join(lines[:8])
 
 
+def _select_rows(
+    rows: list[list[Any]],
+    columns: list[str],
+    max_rows: int,
+) -> list[list[Any]]:
+    """Keep dimension rows that matter, not just the first N.
+
+    A channel result with six rows previously lost its largest row because the
+    synthesis prompt kept only the first five. Preserve small results entirely
+    and, for larger ones, include first/last rows plus numeric extremes and the
+    largest absolute change.
+    """
+    if len(rows) <= max_rows:
+        return rows
+    numeric: list[tuple[int, list[tuple[float, int]]]] = []
+    for index, _name in enumerate(columns):
+        values = [
+            (float(row[index]), row_index)
+            for row_index, row in enumerate(rows)
+            if index < len(row)
+            and isinstance(row[index], (Decimal, int, float))
+            and not isinstance(row[index], bool)
+        ]
+        if values:
+            numeric.append((index, values))
+    prioritized: list[int] = []
+    for index in list(range(min(2, len(rows)))) + list(range(max(0, len(rows) - 2), len(rows))):
+        if index not in prioritized:
+            prioritized.append(index)
+    for index, name in enumerate(columns):
+        values = next((items for col, items in numeric if col == index), None)
+        if not values:
+            continue
+        if any(token in name.lower() for token in ("change", "delta", "diff", "变化")):
+            ranked = sorted(values, key=lambda item: abs(item[0]), reverse=True)
+        else:
+            ranked = sorted(values, key=lambda item: item[0], reverse=True)
+        for _value, row_index in ranked[:2] + sorted(values)[:1]:
+            if row_index not in prioritized:
+                prioritized.append(row_index)
+    if len(prioritized) < max_rows:
+        step = max(1, len(rows) // max_rows)
+        for index in range(0, len(rows), step):
+            if index not in prioritized:
+                prioritized.append(index)
+            if len(prioritized) >= max_rows:
+                break
+    selected = sorted(prioritized[:max_rows])
+    return [rows[index] for index in selected]
+
+
 def _evidence_text(
     results: list[tuple[PlanStep, AgentOutcome]],
     *,
-    max_rows: int = 5,
+    max_rows: int = 8,
 ) -> str:
     """Compact evidence for synthesis: columns and numbers, no SQL/answers."""
     lines: list[str] = []
@@ -339,7 +391,8 @@ def _evidence_text(
         if outcome.columns:
             columns = [column.name for column in outcome.columns]
             lines.append(f"   列：{', '.join(columns)}")
-            for row in outcome.rows[:max_rows]:
+            selected = _select_rows(outcome.rows, columns, max_rows)
+            for row in selected:
                 pairs = [
                     f"{columns[i]}={_format_cell(value, columns[i])}"
                     for i, value in enumerate(row)
@@ -347,7 +400,7 @@ def _evidence_text(
                 ]
                 lines.append("   - " + "；".join(pairs))
             if outcome.row_count > max_rows:
-                lines.append(f"   （共 {outcome.row_count} 行，仅列出前 {max_rows} 行）")
+                lines.append(f"   （共 {outcome.row_count} 行，列出关键 {len(selected)} 行）")
     return "\n".join(lines)
 
 
@@ -510,15 +563,16 @@ def _evidence_appendix(results: list[tuple[PlanStep, AgentOutcome]]) -> str:
             continue
         columns = [column.name for column in outcome.columns]
         lines.append(f"{index}. {step.question}")
-        for row in outcome.rows[:5]:
+        selected = _select_rows(outcome.rows, columns, 8)
+        for row in selected:
             pairs = [
                 f"{columns[i]}={_format_cell(value, columns[i])}"
                 for i, value in enumerate(row)
                 if i < len(columns)
             ]
             lines.append("- " + "；".join(pairs))
-        if outcome.row_count > 5:
-            lines.append(f"（共 {outcome.row_count} 行，仅展示前 5 行）")
+        if outcome.row_count > 8:
+            lines.append(f"（共 {outcome.row_count} 行，列出关键 {len(selected)} 行）")
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
@@ -1033,7 +1087,7 @@ class MultiAgentRunner:
                 build_synthesis_messages(
                     question,
                     history_text=_history_text(history),
-                    evidence_text=_evidence_text(results, max_rows=5),
+                    evidence_text=_evidence_text(results, max_rows=8),
                 ),
                 json_mode=False,
                 max_tokens=_SYNTHESIS_MAX_TOKENS,

@@ -17,6 +17,7 @@ from app.agents.multi import (
     _needs_prior_quarter,
     _precomputed_intent,
     _sanitize_steps,
+    _select_rows,
     should_use_multi,
 )
 from app.agents.plan_templates import build_template_plan
@@ -417,6 +418,15 @@ async def test_parallel_steps_respect_concurrency_limit(
 
     assert max_active == 2
     assert [outcome.question for _step, outcome in results] == [step.question for step in steps]
+
+
+def test_evidence_selection_keeps_numeric_extremes() -> None:
+    rows = [[f"channel-{index}", index] for index in range(1, 7)]
+    selected = _select_rows(rows, ["channel", "gmv"], 5)
+    assert ["channel-6", 6] in selected
+    assert ["channel-1", 1] in selected
+    assert len(selected) <= 5
+    assert _select_rows(rows[:3], ["channel", "gmv"], 5) == rows[:3]
 
 
 def test_plan_templates_cover_common_patterns(catalog: SemanticCatalog) -> None:

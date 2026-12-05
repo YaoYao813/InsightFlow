@@ -146,7 +146,8 @@ Changes:
   patterns and skip the Planner LLM entirely;
 - Planner emits structured intents; valid steps skip the intent LLM;
 - Planner catalog drops full descriptions; synthesis evidence drops SQL and
-  intermediate answers and caps rows at 5 / output at 500 tokens;
+  intermediate answers, keeps first/last and numeric-extreme rows for larger
+  results, and caps output at 500 tokens;
 - Observer is deterministic (no LLM call), with deterministic follow-ups for
   amount delta, period split, prior quarter and net GMV;
 - planner retries once on malformed output.

@@ -95,13 +95,42 @@ This is a real evidence-selection gap, not a suite issue.
 transcript (including table rows), so it can pass a case whose final conclusion
 is contradicted by a row outside the synthesis preview.
 
+### Baseline v3 after evidence-selection fix
+
+The synthesis evidence now keeps all rows for small dimension results and, for
+larger results, first/last rows plus numeric extremes and largest absolute
+change. This fixed the H-MT-02 conclusion: it now correctly names 自然流量 as the
+largest decline.
+
+| Metric | v1 | v2 | v3 |
+|---|---:|---:|---:|
+| Passed (automated) | 9/14 | 11/14 | **10/14** |
+| Task success | 0.6429 | 0.7857 | 0.7143 |
+| Fact coverage | 0.9167 | 0.9345 | 0.9345 |
+| Avg latency | 4335 ms | 3997 ms | 3999 ms |
+| Safety / guard / context | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+
+H-MT-02 now fails legitimately: its conclusion is correct, but it still does
+not query the Aug/Sep order counts needed to explain the decline. The v2
+automated 11/14 included one false-positive conclusion; v3's 10/14 matches
+manual review.
+
+Remaining failures after v3:
+
+| Case | Failure | Observation |
+|---|---|---|
+| H-MT-02 | weak_reasoning | correct top decline, missing order-count driver |
+| H-AT-04 | missing_fact | brand × refund reason cross not queried |
+| H-TR-02 | missing_fact | private-domain GMV baseline missing |
+| H-TR-04 | missing_fact | old-customer order count filter missing |
+
 ## Manual failure review (2026-12-05)
 
 The five failures were reviewed against the turn wording and gold facts.
 
 | Case | Verdict | Why |
 |---|---|---|
-| H-MT-02 | **suite gap, then real gap** | The original turn only asked "按渠道拆一下"; after changing it to ask for the driver, the answer still names 信息流广告 as the top decline while natural traffic is the gold top. Synthesis saw only the first 5 of 6 channel rows. |
+| H-MT-02 | **real gap after evidence fix** | The evidence-selection fix makes the conclusion correct (自然流量), but the answer still lacks the Aug/Sep order-count driver. |
 | H-MT-04 | **gold mismatch** | Turn 1 asks refund rate and turn 2 says "按退款原因拆一下"; the gold fact expected refund *amount*. The agent correctly returned refund rate by reason. |
 | H-AT-04 | **real agent gap** | The question asks for the top brand's main reason. The agent answered the overall reason distribution and explicitly said it lacked brand × reason data; it should have queried the cross. |
 | H-TR-02 | **real agent gap (debatable wording)** | The agent found refund rate/amount but not the private-domain GMV scale, then said it could not judge. A trade-off answer needs the GMV base; the question implies an investment decision. |
@@ -109,13 +138,11 @@ The five failures were reviewed against the turn wording and gold facts.
 
 Recommended next action:
 
-- H-MT-02 wording and H-MT-04 gold were corrected; v2 is 11/14 automated,
-  10/14 manual.
-- Keep H-MT-02 as a real evidence-selection failure: do not hide it by removing
-  the order fact.
-- Keep H-AT-04, H-TR-02 and H-TR-04 as genuine failures.
-- The next product fix should address evidence-row selection (preserve top/bottom
-  rows or all dimension values), not tune a prompt.
+- H-MT-02 wording and H-MT-04 gold were corrected; v2 was 11/14 automated
+  (10/14 manual because of a false-positive conclusion).
+- Evidence-row selection was fixed; v3 is 10/14 and matches manual review.
+- Keep H-MT-02, H-AT-04, H-TR-02 and H-TR-04 as genuine failures.
+- Do not tune prompts/templates on these failures; use them as holdout signal.
 
 ## Rules
 
