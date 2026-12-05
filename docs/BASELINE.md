@@ -224,7 +224,7 @@ but do not eliminate, LLM nondeterminism.
 - Latency follow-up (`v2.2+multi.12`): `deepseek-flash` with thinking disabled,
   deterministic plan templates, parallel sub-queries, structured planner
   intents, a deterministic Observer, and compressed planner/synthesis prompts.
-  The 24 business cases were validated in two batches: 8/8 + 16/16, weighted
-  average ~3776 ms (from ~18.8 s on the hard analysis subset). Full eval suites
-  were intentionally not rerun. See [MULTI_AGENT.md](MULTI_AGENT.md).
-- Test suite: **226 passed, 2 skipped**.
+  Final merge gate: business **24/24** (avg 3567 ms), full **80/80**
+  (1089 ms / P95 1852 ms), holdout **30/30** (1225 / 2508), hard **20/20**
+  (1350 / 1944). See [MULTI_AGENT.md](MULTI_AGENT.md).
+- Test suite: **227 passed, 2 skipped**.

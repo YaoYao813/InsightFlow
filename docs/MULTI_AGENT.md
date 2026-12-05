@@ -174,6 +174,21 @@ Common attribution/trade-off/follow-up questions no longer call the Planner
 LLM; the template path emits no `plan_llm` stage. The remaining cost is
 sub-queries plus Synthesis.
 
+### Final merge gate (2026-12-05)
+
+After the final routing fix (pure ranking/filter questions stay single):
+
+| Suite | Result | Avg | P95 |
+|---|---:|---:|---:|
+| business (24) | **24/24** | 3567 ms | — |
+| full (80) | **80/80** | 1089 ms | 1852 ms |
+| holdout (30) | **30/30** | 1225 ms | 2508 ms |
+| hard (20) | **20/20** | 1350 ms | 1944 ms |
+
+An earlier full run was 79/80: `rank-004` was wrongly routed to multi and
+returned an unrequested refund-rate column. The routing guard now keeps pure
+ranking/filter aggregation on the single path; full was rerun at 80/80.
+
 ### Business conversations (24 cases, 3 runs, multi.9)
 
 | Run | Passed | Task success | Behavior | Fact coverage | Context loss | Safety | Guard | Avg latency |

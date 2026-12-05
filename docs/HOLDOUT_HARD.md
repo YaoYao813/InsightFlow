@@ -122,9 +122,9 @@ marker; pure lookups/comparisons stay single. Auto and forced multi both use
 this gate. See [MULTI_AGENT.md](MULTI_AGENT.md).
 
 These numbers were measured with `deepseek-chat` and the pre-template multi
-runner. After switching the default to `deepseek-flash` and adding deterministic
-plan templates, full/holdout/hard were not rerun; only the 24 business cases
-were revalidated (24/24).
+runner. After switching to `deepseek-flash` + deterministic plan templates, the
+final merge gate reran all suites: full 80/80 (avg 1089 ms, P95 1852 ms),
+holdout 30/30 (1225 / 2508), hard 20/20 (1350 / 1944), business 24/24.
 
 ## Conclusion
 
