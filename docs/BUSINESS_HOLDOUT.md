@@ -71,6 +71,26 @@ Failure distribution:
 This is a valid baseline: the failures are evidence/analysis gaps, not safety,
 guard or behavior failures. No prompt/template change was made in response.
 
+## Manual failure review (2026-12-05)
+
+The five failures were reviewed against the turn wording and gold facts.
+
+| Case | Verdict | Why |
+|---|---|---|
+| H-MT-02 | **suite gap** | Turn 2 only asks "按渠道拆一下"; the gold fact requires Aug/Sep order counts that the turn does not ask for. The agent did provide channel GMV and the dominant decline. |
+| H-MT-04 | **gold mismatch** | Turn 1 asks refund rate and turn 2 says "按退款原因拆一下"; the gold fact expected refund *amount*. The agent correctly returned refund rate by reason. |
+| H-AT-04 | **real agent gap** | The question asks for the top brand's main reason. The agent answered the overall reason distribution and explicitly said it lacked brand × reason data; it should have queried the cross. |
+| H-TR-02 | **real agent gap (debatable wording)** | The agent found refund rate/amount but not the private-domain GMV scale, then said it could not judge. A trade-off answer needs the GMV base; the question implies an investment decision. |
+| H-TR-04 | **real agent gap** | The SQL counted total orders (392/365), not old-customer orders (354/359); the `NOT is_new_user` filter was missing from the order-count branch. |
+
+Recommended next action:
+
+- Correct H-MT-02 wording (ask for the driver) or remove its order-count fact;
+- Correct H-MT-04 gold to top reason by refund rate, or change the turn to ask
+  for refund amount;
+- Keep H-AT-04, H-TR-02 and H-TR-04 as genuine failures;
+- Re-run the holdout after suite corrections and record a new baseline.
+
 ## Rules
 
 1. Do not tune prompts/templates on these failures.
