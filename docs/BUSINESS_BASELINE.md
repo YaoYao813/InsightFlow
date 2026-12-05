@@ -139,16 +139,41 @@ This is now a defensible multi-agent gate:
 - Simple lookup questions still route to the single agent.
 
 The first experiment should be minimal: Planner + Observer + Synthesis, behind
-`AGENT_MODE=multi`, with single-agent as default and the same `business` suite
-as the gate. Merge only if task success improves by at least 5% without
-security/clarify/refusal regression.
+an `AGENT_MODE` switch, with the same `business` suite as the gate. Merge only
+if task success improves by at least 5% without security/clarify/refusal
+regression.
 
-## 6. Reproduce
+This experiment was implemented; per-question auto routing is now the default
+and passes 24/24 in three runs versus 11/24 for forced single (section 6).
+
+## 6. Auto and multi-agent result
+
+The minimal Planner + Observer + Synthesis experiment and per-question routing
+are documented in [MULTI_AGENT.md](MULTI_AGENT.md). Final results
+(`v2.2+multi.9`, 3 runs):
+
+| Mode | Passed | Task success | Fact coverage | Context loss | Safety | Guard | Avg latency |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| single | 11/24 | 0.4583 | 0.9132 | 0 | 0 | 0 | 3163 ms |
+| auto (default) | **24/24** | **1.0000** | **1.0000** | **0** | **0** | **0** | **10561 ms** |
+| forced multi | **24/24** | **1.0000** | **1.0000** | **0** | **0** | **0** | 13863 ms |
+
+The single-agent baseline is now 11/24 (not 10/24) because `old_user_gmv` was
+added to the semantic layer, which fixes B-MT-06.
+
+Auto routing is the default: simple lookups stay on the single path; analysis
+questions pay the multi-agent cost. Forced `single`/`multi` modes remain for
+comparison. See [MULTI_AGENT.md](MULTI_AGENT.md) for other suites and the
+routing gate.
+
+## 7. Reproduce
 
 ```bash
 python scripts/build_business_suite.py
-python -m app.evals.business --suite business
+python -m app.evals.business --suite business --agent-mode auto
+python -m app.evals.business --suite business --agent-mode single
+python -m app.evals.business --suite business --agent-mode multi
 ```
 
 Reports are written to `app/evals/reports/` (gitignored). The harness lives in
-`app/evals/business/` and does not change the default single-agent path.
+`app/evals/business/` and does not change the routing logic.

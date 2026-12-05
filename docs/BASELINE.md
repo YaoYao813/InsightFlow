@@ -203,3 +203,22 @@ but do not eliminate, LLM nondeterminism.
 - Business conversations: 10/24 after synthesis/clarify fixes; remaining
   failures are attribution/trade-off synthesis (see [BUSINESS_BASELINE.md](BUSINESS_BASELINE.md)).
 - Test suite: **203 passed, 2 skipped**.
+
+## Per-question auto routing
+
+- Date: 2026-12-04; prompt/code `v2.2+multi.9`; default
+  `AGENT_MODE=auto`.
+- Auto routes lookups to single and attribution/trade-off/follow-ups to
+  Planner + Observer + Synthesis.
+- Business: single **11/24** (avg 3163 ms) vs auto **24/24 in three runs**
+  (avg 10561 ms; 10355-10681 ms).
+- Auto mode: full **80/80** (avg 1630 ms, P95 2218 ms), holdout **30/30**
+  (avg 1385 ms, P95 2120 ms), hard **20/20** (avg 1864 ms, P95 2485 ms).
+- Forced multi: business 24/24 in three runs (~13.9 s); full 80/80, holdout
+  30/30, hard 20/20.
+- Single mode regression: full 80/80 (avg 1580 ms, P95 2589 ms), holdout
+  30/30 (avg 1778 ms, P95 2381 ms), hard 20/20 (avg 2082 ms, P95 2904 ms).
+- Decision: auto routing is the default because it keeps lookup latency while
+  passing all business cases; `single`/`multi` remain force modes. See
+  [MULTI_AGENT.md](MULTI_AGENT.md).
+- Test suite: **217 passed, 2 skipped**.

@@ -260,6 +260,15 @@ and this avoids over-trusting an LLM judge.
 5. Merge only if the gate passes; otherwise keep the branch/report as a
    documented negative result.
 
+### Outcome (2026-12-04)
+
+The single baseline failed 13/24 cases clustered in attribution/trade-off
+evidence synthesis. The minimal Planner + Observer + Synthesis experiment
+passed 24/24 in three runs versus 11/24 for single. Per-question auto routing is
+now the default: simple lookups stay single; analysis questions use multi. Auto
+also passed 24/24 in three runs (avg ~10.6 s). See
+[MULTI_AGENT.md](MULTI_AGENT.md).
+
 ## 9. Implementation plan
 
 Phase 1 (design now): this document.

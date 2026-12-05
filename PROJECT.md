@@ -26,8 +26,8 @@ FlashMall 是高并发秒杀商城 + 运营执行 Agent；InsightFlow 是经营�
 | 数据路径     | 走 Java 网关调用 admin API  | 只读分析库 / 只读副本 / DuckDB 快照   |
 | 主要用户     | 运营人员                   | 运营、财务、管理层、分析师              |
 | 主要任务     | 建活动、调库存、固定统计、库存对账      | 开放式 NL2SQL、归因、趋势、对比、预测     |
-| Agent 形态 | 单 LangGraph 状态机 + 固定工具 | 单 Agent 起步，逐步演进为多 Agent 协作 |
-| 明确不做     | RAG、多 Agent、长期记忆、向量库   | 建活动、调库存、秒杀写入、OLTP 操作       |
+| Agent 形态 | 单 LangGraph 状态机 + 固定工具 | 按问题自动路由：查询走单 Agent，分析走 Planner/Observer/Synthesis |
+| 明确不做     | L4 长期/向量记忆、自动写回       | 建活动、调库存、秒杀写入、OLTP 操作       |
 
 **边界原则：InsightFlow 永不写入 FlashMall 的 OLTP 数据库，不调用秒杀 admin 写接口，不重复 FlashMall 的运营工具。**
 

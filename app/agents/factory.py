@@ -1,7 +1,10 @@
-"""Compose the Phase 2 agent stack from settings."""
+"""Compose the agent stack from settings."""
 
 from __future__ import annotations
 
+from app.agents.auto import AutoAgentRunner
+from app.agents.base import AgentRunner
+from app.agents.multi import MultiAgentRunner
 from app.agents.single import SingleAgentRunner, ToolTraceRecorder
 from app.core.config import Settings
 from app.data.audit import QueryAuditRepository
@@ -20,7 +23,7 @@ def build_agent_runner(
     *,
     llm: LlmClient | None = None,
     trace_recorder: ToolTraceRecorder | None = None,
-) -> SingleAgentRunner:
+) -> AgentRunner:
     """Build one runner per app; the runner is stateless per request."""
     catalog = get_catalog(settings.semantic_dir)
     policy = get_default_guard_policy(settings.semantic_dir, settings.query_max_rows)
@@ -35,7 +38,7 @@ def build_agent_runner(
     tools = build_default_registry(
         executor, audit_repository, catalog, policy_provider=security_policies
     )
-    return SingleAgentRunner(
+    single = SingleAgentRunner(
         llm=llm or build_llm_client(settings),
         catalog=catalog,
         executor=executor,
@@ -43,3 +46,9 @@ def build_agent_runner(
         settings=settings,
         trace_recorder=trace_recorder,
     )
+    if settings.agent_mode == "single":
+        return single
+    multi = MultiAgentRunner(single)
+    if settings.agent_mode == "multi":
+        return multi
+    return AutoAgentRunner(single, multi)

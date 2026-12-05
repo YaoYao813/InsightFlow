@@ -329,7 +329,12 @@ flowchart TD
 | `analyze_result` | 趋势/异常/TopN/对比 | 空结果 → 说明原因 |
 | `report` | 图表 + 结论 + 引用 + SQL | — |
 
-### 6.2 多 Agent（Phase 2）
+### 6.2 多 Agent（可选实验）
+
+实现范围：默认 `AGENT_MODE=auto` 按问题路由；分析型问题启用
+Planner + Observer + Synthesis，简单查询仍走单 Agent。每个子问题复用单 Agent 的
+intent → SQL → guard → 只读执行路径。详见
+[docs/MULTI_AGENT.md](docs/MULTI_AGENT.md)。下方为完整目标架构。
 
 ```mermaid
 flowchart TD

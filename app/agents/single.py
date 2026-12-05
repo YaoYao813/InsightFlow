@@ -206,6 +206,10 @@ def _format_cell(value: Any, name: str = "") -> str:
             number = float(value)
         except (TypeError, ValueError):
             return str(value)
+        if any(token in normalized for token in ("pct", "percent")):
+            # SQL aliases ending in _pct conventionally hold percentage points
+            # (e.g. 116.89), not a 0-1 ratio.
+            return f"{number:.2f}%"
         if any(token in normalized for token in ("rate", "ratio", "率", "占比")):
             return f"{number * 100:.2f}%"
         if abs(number - round(number)) < 1e-9:
@@ -272,7 +276,8 @@ def _result_answer(
             name = columns[index]
             normalized = name.lower()
             if not any(
-                token in normalized for token in ("rate", "ratio", "率", "占比", "aov", "price")
+                token in normalized
+                for token in ("rate", "ratio", "pct", "percent", "率", "占比", "aov", "price")
             ):
                 total = sum(float(row[index]) for row in rows)
                 lines.append(f"{name} 合计：{_format_cell(total, name)}")

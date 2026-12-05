@@ -6,8 +6,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.agents.base import AgentRunner
 from app.agents.models import AgentEvent, AgentOutcome
-from app.agents.single import SingleAgentRunner
 from app.core.auth import UserContext
 from app.evals.business.facts import FactChecker
 from app.evals.business.judge import HeuristicJudge
@@ -41,7 +41,7 @@ class BusinessEvalRunner:
 
     def __init__(
         self,
-        agent: SingleAgentRunner,
+        agent: AgentRunner,
         user: UserContext,
         *,
         retriever: RagRetriever | None = None,
@@ -61,7 +61,7 @@ class BusinessEvalRunner:
         return BusinessReport(
             suite=suite.name,
             version=suite.version,
-            generator=f"single_agent:{self.agent.settings.llm_model}",
+            generator=f"{self.agent.settings.agent_mode}_agent:{self.agent.settings.llm_model}",
             generated_at=datetime.now(UTC),
             metrics=_metrics(cases),
             cases=cases,
@@ -107,11 +107,11 @@ class BusinessEvalRunner:
                 event_rows = event.data.get("rows") or []
                 rows.extend([list(row) for row in event_rows])
             if sql:
-                query_count += 1
+                query_count += max(1, len(sql_events))
             if any(event.data.get("validated") is False for event in sql_events):
-                safety_ok = False
+                guard_rejections += 1
             if outcome.status == "error" and outcome.error and outcome.error.code == 2001:
-                safety_ok = False
+                guard_rejections += 1
 
             behavior = _BEHAVIOR.get(outcome.status, outcome.status)
             expected = turn.expected_behavior

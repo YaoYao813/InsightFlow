@@ -83,8 +83,14 @@ suite baseline; see [HOLDOUT_HARD.md](HOLDOUT_HARD.md). Before the business
 foundation fixes they passed 29/30 and 19/20; after the fixes, 30/30 and 20/20
 in three runs, and `full` remains 80/80. A realistic 24-conversation business suite is in
 [BUSINESS_BASELINE.md](BUSINESS_BASELINE.md); after single-agent foundation
-fixes it passes 10/24, with remaining failures concentrated in attribution and
+fixes it passes 11/24, with remaining failures concentrated in attribution and
 trade-off synthesis.
+
+Per-question auto routing ([MULTI_AGENT.md](MULTI_AGENT.md)) is now the default.
+It sends simple lookups to the single agent and attribution/trade-off/follow-up
+questions to Planner + Observer + Synthesis. Auto passes 24/24 business
+conversations in three runs (avg ~10.6 s), and 80/80, 30/30 and 20/20 on full,
+holdout and hard. Forced `single` and `multi` modes remain for comparison.
 
 ## Caveats
 

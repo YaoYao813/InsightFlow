@@ -82,3 +82,15 @@ metrics:
     access_roles: [admin, finance, operations, analyst]
     status: approved
     version: 1
+
+  old_user_gmv:
+    display_name: 老客 GMV
+    description: 老客订单实付金额合计，口径与 GMV 一致且 is_new_user = false
+    sql_expression: "SUM(CASE WHEN NOT fact_order.is_new_user THEN fact_order.pay_amount ELSE 0 END)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, month, channel, channel_type, category, region]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1

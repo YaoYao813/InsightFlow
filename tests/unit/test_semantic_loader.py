@@ -22,7 +22,7 @@ def test_repository_semantic_layer_is_valid() -> None:
     assert len(bundle.warehouse.tables) == 9
     assert len(bundle.glossary) >= 5
     assert len(bundle.joins) >= 5
-    assert {"gmv", "aov", "refund_rate", "repurchase_rate"} <= set(bundle.metrics)
+    assert {"gmv", "aov", "refund_rate", "repurchase_rate", "old_user_gmv"} <= set(bundle.metrics)
 
 
 def test_metric_dimensions_resolve_to_columns() -> None:

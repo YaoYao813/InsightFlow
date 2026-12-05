@@ -14,7 +14,8 @@ is not evidence of generalization. These suites are separate:
 - **Holdout 30**: new time windows, dimensions and metric combinations. It was
   created before the final runs and was not used to change Agent prompts.
 - **Hard 20**: multi-step comparisons, CTEs, windows, anti-joins and metric
-  semantics. It is the gate for deciding whether multi-agent work is justified.
+  semantics. It is a single-turn SQL regression suite; the business suite is the
+  gate for multi-agent work.
 
 All expected results are computed by executing hand-written gold SQL against
 the seeded DuckDB snapshot. Gold replay is 30/30 and 20/20.
@@ -105,20 +106,33 @@ The previously failing `h-amb-002` and `x-agg-004` now pass. This does not
 weaken the need for the business suite: holdout/hard are still single-turn
 SQL-shaped cases. The business suite remains the gate for multi-agent.
 
+## Auto routing mode (2026-12-04)
+
+Final code `v2.2+multi.9`:
+
+| Suite | Forced single | Auto (default) | Forced multi |
+|---|---:|---:|---:|
+| full (80) | 80/80, 1580/2589 ms | **80/80**, 1630/2218 ms | **80/80**, 2140/3246 ms |
+| holdout (30) | 30/30, 1778/2381 ms | **30/30**, 1385/2120 ms | **30/30**, 2421/3539 ms |
+| hard (20) | 20/20, 2082/2904 ms | **20/20**, 1864/2485 ms | **20/20**, 2823/3456 ms |
+
+An early multi routing gate was too broad and regressed hard to 13/20 by
+sending pure comparisons to the planner. The gate now requires an analysis
+marker; pure lookups/comparisons stay single. Auto and forced multi both use
+this gate. See [MULTI_AGENT.md](MULTI_AGENT.md).
+
 ## Conclusion
 
 - **Generalization is good**: initially 29/30 holdout and 19/20 hard; after the
   business foundation fixes, 30/30 and 20/20 in three runs.
-- **Multi-agent is not justified by these results.** The hard suite did not
-  reveal decomposition or evidence-synthesis failures; the only hard failure is
-  a single-query aggregation-level mistake.
-- **Next fixes should stay single-agent**:
-  1. false refusal → clarify when a question is business-relevant but lacks a
-     metric/time range;
-  2. daily-average semantics → add a deterministic metric/rule for
-     `SUM / COUNT(DISTINCT date)` rather than relying on the prompt.
-- After those fixes, rerun holdout/hard. Multi-agent should only be revisited if
-  a new hard set shows repeatable multi-step failures.
+- **These suites alone did not justify multi-agent**, because they are
+  single-turn SQL-shaped cases. The 24-case business suite did: single 11/24 vs
+  auto 24/24 in three runs.
+- **Auto routing is the default**: simple lookups stay single; attribution,
+  trade-off and follow-ups use multi. Forced `single`/`multi` remain for
+  comparison.
+- Next improvements: reduce multi-agent latency (planner/observer prompt size,
+  parallel sub-queries) while keeping the business pass rate.
 
 ## Reproduction
 

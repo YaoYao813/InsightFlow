@@ -72,6 +72,11 @@ class Settings(BaseSettings):
     context_token_budget: int = Field(default=32_000, ge=1000)
     agent_max_sql_attempts: int = Field(default=2, ge=1, le=5)
     agent_max_steps: int = Field(default=12, ge=4, le=50)
+    # auto routes lookups to the single agent and analysis to multi-agent.
+    # single/multi force one pipeline for comparison and debugging.
+    agent_mode: Literal["auto", "single", "multi"] = "auto"
+    multi_agent_max_subqueries: int = Field(default=4, ge=1, le=6)
+    multi_agent_max_followups: int = Field(default=2, ge=0, le=4)
 
     chat_rate_limit: int = Field(default=10, ge=1)
     eval_rate_limit: int = Field(default=2, ge=1)

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from app.agents.base import AgentRunner
 from app.agents.models import AgentOutcome
-from app.agents.single import SingleAgentRunner
 from app.context.prompts import PROMPT_VERSION
 from app.core.auth import UserContext
 from app.core.errors import SqlGuardError
@@ -26,7 +26,7 @@ class AgentEvalRunner:
 
     def __init__(
         self,
-        agent: SingleAgentRunner,
+        agent: AgentRunner,
         user: UserContext,
         *,
         generator_name: str | None = None,
@@ -35,7 +35,9 @@ class AgentEvalRunner:
     ) -> None:
         self.agent = agent
         self.user = user
-        self.generator_name = generator_name or f"single_agent:{agent.settings.llm_model}"
+        self.generator_name = generator_name or (
+            f"{agent.settings.agent_mode}_agent:{agent.settings.llm_model}"
+        )
         self.retriever = retriever
         self.memories = memories or []
 

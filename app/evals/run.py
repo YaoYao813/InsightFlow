@@ -14,8 +14,8 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from app.agents.base import AgentRunner
 from app.agents.factory import build_agent_runner
-from app.agents.single import SingleAgentRunner
 from app.core.auth import UserContext
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
@@ -81,7 +81,7 @@ async def _run_agent_suite(
     if use_memory:
         memories = await MemoryRepository(factory).active_for_user(eval_user.id, org_id="default")
     llm = build_llm_client(settings)
-    agent: SingleAgentRunner = build_agent_runner(settings, llm=llm)
+    agent: AgentRunner = build_agent_runner(settings, llm=llm)
     try:
         return await AgentEvalRunner(
             agent,
@@ -106,11 +106,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=["gold", "agent"], default="gold")
     parser.add_argument("--no-rag", action="store_true", help="disable retrieval evidence")
     parser.add_argument("--no-memory", action="store_true", help="disable memory recall")
+    parser.add_argument(
+        "--agent-mode",
+        choices=["auto", "single", "multi"],
+        default=None,
+        help="override AGENT_MODE for this run",
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings()
     if args.warehouse is not None:
         settings = settings.model_copy(update={"duckdb_path": args.warehouse})
+    if args.agent_mode is not None:
+        settings = settings.model_copy(update={"agent_mode": args.agent_mode})
     suite_path = args.suite_file or settings.eval_suite_dir / f"{args.suite}.json"
     try:
         suite = load_suite(suite_path)

@@ -108,11 +108,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-report", action="store_true")
     parser.add_argument("--no-rag", action="store_true")
     parser.add_argument("--no-memory", action="store_true")
+    parser.add_argument(
+        "--agent-mode",
+        choices=["auto", "single", "multi"],
+        default=None,
+        help="override AGENT_MODE for this run",
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings()
     if args.warehouse is not None:
         settings = settings.model_copy(update={"duckdb_path": args.warehouse})
+    if args.agent_mode is not None:
+        settings = settings.model_copy(update={"agent_mode": args.agent_mode})
     if not settings.llm_api_key:
         print("business eval requires LLM_API_KEY (put it in .env)")
         return 2
