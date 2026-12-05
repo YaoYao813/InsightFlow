@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 import sqlglot
@@ -612,6 +613,10 @@ class _AgentRun:
 
     def _infer_metrics(self, context: Any) -> list[str]:
         matched = _match_metrics(self.question, context)
+        if matched:
+            return matched[:6]
+        all_metrics = self.runner.catalog.accessible_metrics(self.user.roles)
+        matched = _match_metrics(self.question, SimpleNamespace(metrics=all_metrics))
         if matched:
             return matched[:6]
         if "老客" in self.question or "老用户" in self.question:

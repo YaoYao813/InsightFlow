@@ -633,6 +633,20 @@ def test_pure_comparison_stays_on_single_agent() -> None:
     )
 
 
+def test_ranking_and_filter_questions_stay_on_single_agent() -> None:
+    labels = {"refund_amount": "退款金额", "order_count": "订单数"}
+    assert not should_use_multi(
+        "2025 年退款金额超过 1 万元的退款原因有哪些？",
+        [],
+        labels,
+    )
+    assert not should_use_multi(
+        "2025 年各渠道订单数最多的品类分别是哪个？",
+        [],
+        {"order_count": "订单数"},
+    )
+
+
 def test_metric_only_followup_stays_on_single_agent() -> None:
     history = [{"role": "user", "content": "2025 年 11 月各渠道 GMV 是多少？"}]
     labels = {"gmv": "GMV", "order_count": "订单数"}

@@ -183,6 +183,45 @@ def should_use_multi(
     """Cheap deterministic gate; the planner still sees the question."""
     if _is_write_request(question):
         return False
+    causal = any(
+        token in question
+        for token in (
+            "为什么",
+            "主要",
+            "值得",
+            "影响",
+            "质量",
+            "应该",
+            "优先",
+            "拆",
+            "权衡",
+            "增长",
+            "下降",
+        )
+    )
+    if (
+        any(
+            token in question
+            for token in (
+                "前3",
+                "前 3",
+                "前3名",
+                "最高",
+                "最低",
+                "超过",
+                "大于",
+                "小于",
+                "至少",
+                "以上",
+            )
+        )
+        and not causal
+    ):
+        # Pure ranking/filter aggregation should stay on the single agent.
+        # "退款原因" here is a dimension, not a request for causal analysis.
+        return False
+    if "最多" in question and not causal:
+        return False
     if not _is_business_question(question) and not history:
         return False
     if not re.search(r"20\d{2}", question) and not history:

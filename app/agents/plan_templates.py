@@ -101,6 +101,43 @@ def build_template_plan(
     """Return a deterministic plan for a common pattern, or None."""
     if any(word in question for word in _RELATIVE_WORDS):
         return None
+    causal = any(
+        token in question
+        for token in (
+            "为什么",
+            "主要",
+            "值得",
+            "影响",
+            "质量",
+            "应该",
+            "优先",
+            "拆",
+            "权衡",
+            "增长",
+            "下降",
+        )
+    )
+    if (
+        any(
+            token in question
+            for token in (
+                "前3",
+                "前 3",
+                "前3名",
+                "最高",
+                "最低",
+                "超过",
+                "大于",
+                "小于",
+                "至少",
+                "以上",
+            )
+        )
+        and not causal
+    ):
+        return None
+    if "最多" in question and not causal:
+        return None
     periods = _extract_periods(question) or _history_periods(history)
     if not periods:
         return None
