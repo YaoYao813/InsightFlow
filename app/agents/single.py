@@ -519,41 +519,55 @@ class _AgentRun:
             await self.status("refusing", "检测到写操作，拒绝执行")
             return {"refusal": refusal}
         context = state["context"]
-        llm_started = time.perf_counter()
-        response = await self.runner.llm.complete(
-            build_intent_messages(self.question, context, self.user.roles),
-            json_mode=True,
-            max_tokens=_INTENT_MAX_TOKENS,
-        )
-        self._record("intent_llm", llm_started)
-        parsed = IntentResult.model_validate(parse_json_object(response.content))
-        intent = self._normalize_intent(parsed, context)
-        if not intent.metrics:
-            inferred = self._infer_metrics(context)
-            if inferred:
-                updates: dict[str, Any] = {
-                    "metrics": inferred[:6],
-                    "intent": "metric_query" if intent.intent == "unknown" else intent.intent,
-                }
-                if intent.time_range is None and not any(
-                    token in self.question for token in _RELATIVE_TIME_TOKENS
-                ):
-                    updates["time_range"] = TimeRange(
-                        start=date(2025, 1, 1), end=date(2025, 12, 31)
-                    )
-                if any(token in self.question for token in _TRADEOFF_HINTS) or (
-                    not any(token in self.question for token in _RELATIVE_TIME_TOKENS)
-                    and not any(token in self.question for token in _AMBIGUOUS_METRIC_TOKENS)
-                ):
-                    updates.update(
-                        {
-                            "needs_clarification": False,
-                            "clarification_question": None,
-                            "clarification_options": [],
-                        }
-                    )
-                intent = intent.model_copy(update=updates)
-        update: dict[str, Any] = {"intent": intent, **self._usage(state, response)}
+        response: LlmResponse | None = None
+        precomputed = state.get("precomputed_intent")
+        if precomputed is not None:
+            intent = self._normalize_intent(precomputed, context)
+            if intent.metrics:
+                await self.status("planning", "使用 Planner 提供的结构化意图", step=1)
+            else:
+                # The plan named unavailable/unknown metrics; fall back to the
+                # normal intent model instead of executing a half-empty intent.
+                precomputed = None
+
+        if precomputed is None:
+            llm_started = time.perf_counter()
+            response = await self.runner.llm.complete(
+                build_intent_messages(self.question, context, self.user.roles),
+                json_mode=True,
+                max_tokens=_INTENT_MAX_TOKENS,
+            )
+            self._record("intent_llm", llm_started)
+            parsed = IntentResult.model_validate(parse_json_object(response.content))
+            intent = self._normalize_intent(parsed, context)
+            if not intent.metrics:
+                inferred = self._infer_metrics(context)
+                if inferred:
+                    updates: dict[str, Any] = {
+                        "metrics": inferred[:6],
+                        "intent": "metric_query" if intent.intent == "unknown" else intent.intent,
+                    }
+                    if intent.time_range is None and not any(
+                        token in self.question for token in _RELATIVE_TIME_TOKENS
+                    ):
+                        updates["time_range"] = TimeRange(
+                            start=date(2025, 1, 1), end=date(2025, 12, 31)
+                        )
+                    if any(token in self.question for token in _TRADEOFF_HINTS) or (
+                        not any(token in self.question for token in _RELATIVE_TIME_TOKENS)
+                        and not any(token in self.question for token in _AMBIGUOUS_METRIC_TOKENS)
+                    ):
+                        updates.update(
+                            {
+                                "needs_clarification": False,
+                                "clarification_question": None,
+                                "clarification_options": [],
+                            }
+                        )
+                    intent = intent.model_copy(update=updates)
+        update: dict[str, Any] = {"intent": intent}
+        if response is not None:
+            update.update(self._usage(state, response))
         if not intent.metrics and _is_business_question(self.question):
             clarification = Clarification(
                 question=intent.clarification_question
@@ -1114,6 +1128,7 @@ class SingleAgentRunner:
         history: list[dict[str, Any]] | None = None,
         memories: list[MemorySnippet] | None = None,
         emit: EventEmitter | None = None,
+        precomputed_intent: IntentResult | None = None,
     ) -> AgentOutcome:
         started = time.perf_counter()
         run = _AgentRun(
@@ -1135,6 +1150,7 @@ class SingleAgentRunner:
                 "request_id": request_id,
                 "question": question,
                 "user": user,
+                "precomputed_intent": precomputed_intent,
                 "sql_attempts": 0,
                 "step_count": 0,
                 "prompt_tokens": 0,

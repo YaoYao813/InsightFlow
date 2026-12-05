@@ -88,9 +88,11 @@ trade-off synthesis.
 
 Per-question auto routing ([MULTI_AGENT.md](MULTI_AGENT.md)) is now the default.
 It sends simple lookups to the single agent and attribution/trade-off/follow-up
-questions to Planner + Observer + Synthesis. Auto passes 24/24 business
-conversations in three runs (avg ~10.6 s), and 80/80, 30/30 and 20/20 on full,
-holdout and hard. Forced `single` and `multi` modes remain for comparison.
+questions to Planner + Observer + Synthesis. The earlier `deepseek-chat` build
+passed 24/24 business conversations and 80/80, 30/30, 20/20 on full/holdout/
+hard. The current `deepseek-flash` + plan-template build revalidated all 24
+business cases (24/24, weighted avg ~3.8 s); full/holdout/hard were not rerun
+after that model/template change.
 
 ## Caveats
 

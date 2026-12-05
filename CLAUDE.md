@@ -254,7 +254,8 @@ CHROMA_PATH=./data/chroma
 
 LLM_API_KEY=...
 LLM_BASE_URL=https://api.deepseek.com
-LLM_MODEL=deepseek-chat
+LLM_MODEL=deepseek-flash
+LLM_THINKING=false
 LLM_TEMPERATURE=0
 
 JWT_SECRET=change-me

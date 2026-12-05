@@ -221,4 +221,10 @@ but do not eliminate, LLM nondeterminism.
 - Decision: auto routing is the default because it keeps lookup latency while
   passing all business cases; `single`/`multi` remain force modes. See
   [MULTI_AGENT.md](MULTI_AGENT.md).
-- Test suite: **217 passed, 2 skipped**.
+- Latency follow-up (`v2.2+multi.12`): `deepseek-flash` with thinking disabled,
+  deterministic plan templates, parallel sub-queries, structured planner
+  intents, a deterministic Observer, and compressed planner/synthesis prompts.
+  The 24 business cases were validated in two batches: 8/8 + 16/16, weighted
+  average ~3776 ms (from ~18.8 s on the hard analysis subset). Full eval suites
+  were intentionally not rerun. See [MULTI_AGENT.md](MULTI_AGENT.md).
+- Test suite: **226 passed, 2 skipped**.

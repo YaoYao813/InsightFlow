@@ -19,4 +19,5 @@ def build_llm_client(settings: Settings) -> LlmClient:
         temperature=settings.llm_temperature,
         timeout_seconds=settings.llm_timeout_seconds,
         max_tokens=settings.llm_max_tokens,
+        thinking=settings.llm_thinking,
     )

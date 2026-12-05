@@ -15,6 +15,7 @@ class AgentState(TypedDict, total=False):
     question: str
     user: Any
     context: AssembledContext
+    precomputed_intent: IntentResult | None
     intent: IntentResult
     generation_context: AssembledContext
     candidate_sql: str | None

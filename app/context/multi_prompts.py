@@ -11,7 +11,7 @@ from app.context.prompts import DATA_END, DATA_START, PROMPT_VERSION
 from app.llm.models import LlmMessage
 from app.semantic.models import MetricSpec
 
-MULTI_PROMPT_VERSION = f"{PROMPT_VERSION}+multi.9"
+MULTI_PROMPT_VERSION = f"{PROMPT_VERSION}+multi.12"
 
 _PLANNER_SYSTEM = f"""你是 InsightFlow 的业务分析规划器。
 平台只读，数据覆盖 {DATA_START} 至 {DATA_END}。
@@ -31,22 +31,6 @@ _PLANNER_SYSTEM = f"""你是 InsightFlow 的业务分析规划器。
 12. 归因时除变化额外，还要查询各期订单数、客单价、退款原因等驱动指标的绝对值。
 13. 追问必须结合会话历史还原成完整问题。
 14. 简单单指标查询、范围外问题或信息不足的问题返回 route=single，不要硬拆。
-只返回 JSON，不要输出 Markdown。"""
-
-_OBSERVER_SYSTEM = f"""你是 InsightFlow 的证据审查员。
-平台只读，数据覆盖 {DATA_START} 至 {DATA_END}。
-你只检查已执行证据是否足以回答原问题，不直接回答业务问题。
-规则：
-1. 只有缺失关键证据时才要求补充查询；不要重复已有查询。
-2. 补充查询必须是自包含的只读业务问题，带明确时间范围。
-3. 最多补充 2 个问题；无法补齐时标记 sufficient=false 并说明缺口。
-4. 不得发明指标、口径或数据。
-5. 对比类问题若证据只有差值、没有各期绝对值，必须补充查询。
-6. 增长/下降问题若证据只有增长率、没有变化额绝对值，必须补充查询。
-7. 问题要求季度/全年/月度汇总时，若证据只有更细的月度明细，必须补充对应粒度的汇总。
-8. 归因问题若缺少整体指标绝对值，只有渠道/原因明细，必须补充整体查询。
-9. 权衡问题若缺少任意一方的核心指标绝对值，必须补充该方查询。
-10. GMV 与退款权衡若缺少净 GMV（GMV - 退款金额），必须补充查询或要求计算。
 只返回 JSON，不要输出 Markdown。"""
 
 _SYNTHESIS_SYSTEM = """你是 InsightFlow 的高级经营分析师。
@@ -69,7 +53,9 @@ def render_metric_catalog(metrics: dict[str, MetricSpec]) -> str:
     lines = []
     for name, spec in metrics.items():
         dimensions = ", ".join(spec.dimensions) if spec.dimensions else "无"
-        lines.append(f"- {spec.display_name}（{name}）：{spec.description}；可用维度：{dimensions}")
+        # Planner only chooses metrics and dimensions; SQL expressions and full
+        # definitions come from the SQL prompt, so omit descriptions here.
+        lines.append(f"- {spec.display_name}（{name}）；可用维度：{dimensions}")
     return "\n".join(lines)
 
 
@@ -99,12 +85,21 @@ def build_planner_messages(
   "route": "multi|single",
   "reasoning": "一句话说明为什么这样拆",
   "steps": [
-    {{"question": "自包含的只读子问题", "purpose": "这个子问题提供什么证据"}}
+    {{
+      "question": "自包含的只读子问题",
+      "purpose": "这个子问题提供什么证据",
+      "intent": "metric_query|trend|ranking|comparison|detail",
+      "metrics": ["语义层指标 name，例如 gmv"],
+      "time_range": {{"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}} 或 null,
+      "dimensions": ["维度 name，例如 channel"]
+    }}
   ]
 }}
 
 要求：
 - multi 时 steps 为 1-4 个；single 时 steps 可为空。
+- 每个 step 尽量给出 metrics/time_range/dimensions，供执行器直接复用；
+  无法确定时留空。
 - 归因：先查整体指标在对比期的绝对值，再定位渠道/原因变化，最后查驱动（订单数、客单价、退款原因）。
 - 权衡：分别查询双方的核心指标绝对值，并说明比较基础；不能只查一方。
 - GMV 与退款权衡：同时查询 GMV、退款金额，并计算净 GMV（GMV - 退款金额）。
@@ -114,42 +109,6 @@ def build_planner_messages(
 - 追问：用历史补全指标、时间、维度，不要保留“那/它/呢”等指代。"""
     return [
         LlmMessage(role="system", content=_PLANNER_SYSTEM),
-        LlmMessage(role="user", content=user_prompt),
-    ]
-
-
-def build_observer_messages(
-    question: str,
-    *,
-    history_text: str,
-    plan_text: str,
-    evidence_text: str,
-) -> list[LlmMessage]:
-    user_prompt = f"""原问题：{question}
-
-会话历史：
-{history_text or "（无）"}
-
-计划：
-{plan_text}
-
-已执行证据：
-{evidence_text or "（无成功查询）"}
-
-请返回 JSON：
-{{
-  "sufficient": true,
-  "missing": ["还缺什么证据"],
-  "followups": [
-    {{"question": "自包含的补充只读子问题", "purpose": "补齐什么证据"}}
-  ]
-}}
-
-要求：
-- 已能回答原问题就 sufficient=true，followups 为空。
-- 只补关键缺口；不要重复已执行查询；最多 2 个。"""
-    return [
-        LlmMessage(role="system", content=_OBSERVER_SYSTEM),
         LlmMessage(role="user", content=user_prompt),
     ]
 

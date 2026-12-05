@@ -121,6 +121,11 @@ sending pure comparisons to the planner. The gate now requires an analysis
 marker; pure lookups/comparisons stay single. Auto and forced multi both use
 this gate. See [MULTI_AGENT.md](MULTI_AGENT.md).
 
+These numbers were measured with `deepseek-chat` and the pre-template multi
+runner. After switching the default to `deepseek-flash` and adding deterministic
+plan templates, full/holdout/hard were not rerun; only the 24 business cases
+were revalidated (24/24).
+
 ## Conclusion
 
 - **Generalization is good**: initially 29/30 holdout and 19/20 hard; after the

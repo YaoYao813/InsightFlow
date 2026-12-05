@@ -12,6 +12,7 @@ agent; AGENT_MODE=multi forces this runner's own routing gate.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 import uuid
@@ -20,7 +21,8 @@ from typing import Any, Literal
 from pydantic import ConfigDict, Field, ValidationError
 
 from app.agents.base import EventEmitter
-from app.agents.models import AgentEvent, AgentOutcome
+from app.agents.models import AgentErrorInfo, AgentEvent, AgentOutcome, IntentResult, TimeRange
+from app.agents.plan_templates import TemplatePlan, build_template_plan
 from app.agents.single import (
     SingleAgentRunner,
     _format_cell,
@@ -29,7 +31,6 @@ from app.agents.single import (
 )
 from app.context.multi_prompts import (
     MULTI_PROMPT_VERSION,
-    build_observer_messages,
     build_planner_messages,
     build_synthesis_messages,
     render_metric_catalog,
@@ -46,9 +47,8 @@ from app.sql.executor import ReadOnlyExecutor
 
 logger = get_logger(__name__)
 
-_PLANNER_MAX_TOKENS = 700
-_OBSERVER_MAX_TOKENS = 500
-_SYNTHESIS_MAX_TOKENS = 700
+_PLANNER_MAX_TOKENS = 1000
+_SYNTHESIS_MAX_TOKENS = 500
 
 _MULTI_TOKENS = (
     "为什么",
@@ -127,6 +127,12 @@ QuestionKind = Literal["attribution", "tradeoff", "followup", "general"]
 class PlanStep(BaseSchema):
     question: str = Field(min_length=1, max_length=400)
     purpose: str = ""
+    # Optional structured intent. When present and valid, the sub-question can
+    # skip the intent LLM and go straight to SQL generation.
+    intent: str = ""
+    metrics: list[str] = Field(default_factory=list)
+    time_range: dict[str, str] | None = None
+    dimensions: list[str] = Field(default_factory=list)
 
 
 class PlanResult(BaseSchema):
@@ -205,10 +211,67 @@ def _sanitize_steps(steps: list[PlanStep], *, limit: int) -> list[PlanStep]:
         if key in seen:
             continue
         seen.add(key)
-        result.append(PlanStep(question=question, purpose=step.purpose.strip()[:300]))
+        result.append(
+            PlanStep(
+                question=question,
+                purpose=step.purpose.strip()[:300],
+                intent=step.intent,
+                metrics=list(step.metrics),
+                time_range=step.time_range,
+                dimensions=list(step.dimensions),
+            )
+        )
         if len(result) >= limit:
             break
     return result
+
+
+def _plan_from_template(template: TemplatePlan) -> PlanResult:
+    return PlanResult(
+        route="multi",
+        reasoning=template.reason,
+        steps=[
+            PlanStep(
+                question=step.question,
+                purpose="模板计划",
+                intent=step.intent,
+                metrics=list(step.metrics),
+                time_range=step.period.as_range(),
+                dimensions=list(step.dimensions),
+            )
+            for step in template.steps
+        ],
+    )
+
+
+def _precomputed_intent(step: PlanStep) -> IntentResult | None:
+    """Build a typed intent from the planner step, if it is complete enough."""
+    if not step.metrics:
+        return None
+    time_range = None
+    if step.time_range is not None:
+        try:
+            time_range = TimeRange.model_validate(step.time_range)
+        except ValidationError:
+            return None
+    intent_name = (
+        step.intent
+        if step.intent
+        in {
+            "metric_query",
+            "trend",
+            "ranking",
+            "comparison",
+            "detail",
+        }
+        else "metric_query"
+    )
+    return IntentResult(
+        intent=intent_name,
+        metrics=step.metrics[:6],
+        time_range=time_range,
+        dimensions=step.dimensions[:8],
+    )
 
 
 def _glossary_text(catalog: SemanticCatalog, text: str) -> str:
@@ -225,18 +288,15 @@ def _glossary_text(catalog: SemanticCatalog, text: str) -> str:
 def _evidence_text(
     results: list[tuple[PlanStep, AgentOutcome]],
     *,
-    max_rows: int = 8,
+    max_rows: int = 5,
 ) -> str:
+    """Compact evidence for synthesis: columns and numbers, no SQL/answers."""
     lines: list[str] = []
     for index, (step, outcome) in enumerate(results, start=1):
-        lines.append(f"{index}. 子问题：{step.question}")
-        if step.purpose:
-            lines.append(f"   目的：{step.purpose}")
-        lines.append(f"   状态：{outcome.status}")
-        if outcome.answer:
-            lines.append(f"   回答：{outcome.answer[:800]}")
-        if outcome.sql:
-            lines.append(f"   SQL：{outcome.sql[:600]}")
+        if outcome.status != "success":
+            lines.append(f"{index}. {step.question}（状态：{outcome.status}）")
+            continue
+        lines.append(f"{index}. {step.question}")
         if outcome.columns:
             columns = [column.name for column in outcome.columns]
             lines.append(f"   列：{', '.join(columns)}")
@@ -257,17 +317,25 @@ def _needs_amount_delta(
     history: list[dict[str, Any]],
     results: list[tuple[PlanStep, AgentOutcome]],
 ) -> bool:
-    """Detect a comparison answer that only carries levels or percentages.
+    """Detect an explicit growth/decline question without an absolute delta.
 
-    Business questions such as "which channel grew the most" need the absolute
-    change as well. Prompts ask for it, but this deterministic check makes the
-    evidence requirement reliable across model runs.
+    "Grew 117%" is not enough when the answer needs the amount of change; the
+    deterministic follow-up makes the evidence requirement reliable across
+    model runs.
     """
     history_text = " ".join(str(message.get("content", "")) for message in history[-6:])
     text = f"{question} {history_text}"
     if not any(token in text for token in ("增长", "下降")):
         return False
     if not any(token in text for token in ("对比", "相比", "环比", "同比", "比 ")):
+        return False
+    # Only add a separate delta query when the question explicitly asks for a
+    # growth/decline magnitude. "Which channel fell most?" is ranking, not a
+    # request for a delta value.
+    if not re.search(
+        r"(增长|下降).{0,6}(多少|百分比|率|额|幅)|降幅|变化多少",
+        text,
+    ):
         return False
     amount_markers = ("change", "delta", "diff", "增长额", "变化额", "差值")
     percentage_markers = ("pct", "rate", "percent", "率", "占比")
@@ -283,11 +351,116 @@ def _needs_amount_delta(
     return True
 
 
+def _needs_net_gmv(
+    question: str,
+    history: list[dict[str, Any]],
+    results: list[tuple[PlanStep, AgentOutcome]],
+) -> bool:
+    """GMV-vs-refund trade-offs need the net GMV comparison basis."""
+    text = f"{question} {' '.join(str(m.get('content', '')) for m in history[-6:])}"
+    if "GMV" not in text.upper() or "退款" not in text:
+        return False
+    if not any(token in question for token in ("影响更大", "净 GMV", "净GMV")):
+        return False
+    for _step, outcome in results:
+        if outcome.status != "success":
+            continue
+        if any("net" in column.name.lower() or "净" in column.name for column in outcome.columns):
+            return False
+    return True
+
+
+def _needs_period_split(step: PlanStep, outcome: AgentOutcome) -> bool:
+    """Driver queries must keep the comparison periods, not collapse to one row."""
+    question = step.question
+    has_two_months = len(re.findall(r"(?:20\d{2}\s*年\s*)?\d{1,2}\s*月", question)) >= 2
+    has_two_quarters = len(re.findall(r"Q[1-4]", question, flags=re.IGNORECASE)) >= 2
+    if not (has_two_months or has_two_quarters):
+        return False
+    if not any(token in question.lower() for token in ("订单数", "客单价", "order_count", "aov")):
+        return False
+    columns = [column.name.lower() for column in outcome.columns]
+    if any(
+        marker in name
+        for name in columns
+        for marker in ("month", "date", "period", "quarter", "季度")
+    ):
+        return False
+    if any(marker in name for name in columns for marker in ("change", "delta", "diff", "变化")):
+        return False
+    return outcome.row_count > 0
+
+
+_PRIOR_QUARTER = {
+    "第四季度": ("第三季度", "2025-07-01 至 2025-09-30"),
+    "Q4": ("第三季度", "2025-07-01 至 2025-09-30"),
+    "第三季度": ("第二季度", "2025-04-01 至 2025-06-30"),
+    "Q3": ("第二季度", "2025-04-01 至 2025-06-30"),
+    "第二季度": ("第一季度", "2025-01-01 至 2025-03-31"),
+    "Q2": ("第一季度", "2025-01-01 至 2025-03-31"),
+}
+
+
+def _needs_prior_quarter(
+    question: str,
+    history: list[dict[str, Any]],
+    results: list[tuple[PlanStep, AgentOutcome]],
+) -> str | None:
+    """A quarter-over-quarter claim needs the prior quarter's baseline."""
+    text = f"{question} {' '.join(str(m.get('content', '')) for m in history[-6:])}"
+    if not any(token in question for token in ("增长", "下降", "质量")):
+        return None
+    for current, (prior, dates) in _PRIOR_QUARTER.items():
+        if current not in text:
+            continue
+        if any(prior in step.question for step, _o in results):
+            return None
+        return f"{prior}（{dates}）"
+    return None
+
+
+def _prior_quarter_followup(steps: list[PlanStep], prior: str) -> PlanStep:
+    base = steps[0].question.rstrip("。？? ")[:280]
+    return PlanStep(
+        question=f"{base}；同时返回 2025 年{prior}的对应指标作为对比基准。",
+        purpose="补齐上一季度对比基准",
+    )
+
+
+def _period_split_followup(step: PlanStep) -> PlanStep:
+    base = step.question.rstrip("。？? ")[:300]
+    return PlanStep(
+        question=f"{base}；请按对比期分别返回每期的绝对值，不要只返回单行汇总。",
+        purpose="补齐分期驱动证据",
+    )
+
+
 def _delta_followup(steps: list[PlanStep]) -> PlanStep:
     base = steps[0].question.rstrip("。？? ")[:340]
+    labels: list[str] = []
+    for step in steps:
+        if step.time_range and step.time_range.get("start"):
+            year, month = step.time_range["start"][:7].split("-")
+            labels.append(f"{year}年{int(month)}月")
+    unique = sorted(set(labels))
+    if len(unique) >= 2:
+        # The template plan splits periods into separate steps; ask for the
+        # delta over the full span instead of basing it on only the first step.
+        for label in unique:
+            if label in base:
+                base = base.replace(label, "和".join(unique), 1)
+                break
     return PlanStep(
         question=(f"{base}；请同时计算对比期之间的变化额绝对值（不是百分比）。"),
         purpose="补齐变化额绝对值",
+    )
+
+
+def _net_gmv_followup(steps: list[PlanStep]) -> PlanStep:
+    base = steps[0].question.rstrip("。？? ")[:300]
+    return PlanStep(
+        question=(f"{base}；同时返回退款金额和净 GMV（GMV - 退款金额）。"),
+        purpose="补齐净 GMV 比较基础",
     )
 
 
@@ -374,50 +547,93 @@ class MultiAgentRunner:
         kind = _kind(question, history)
         await self._status(emitter, "planning", "正在拆解业务问题与所需证据")
         planner_started = time.perf_counter()
-        try:
-            plan_response = await self.llm.complete(
-                build_planner_messages(
-                    question,
-                    history_text=_history_text(history),
-                    metric_catalog=render_metric_catalog(accessible),
-                    dimensions=", ".join(
-                        sorted({dim for spec in accessible.values() for dim in spec.dimensions})
-                    ),
-                    glossary_text=_glossary_text(
-                        self.catalog, question + " " + _history_text(history)
-                    ),
-                ),
-                json_mode=True,
-                max_tokens=_PLANNER_MAX_TOKENS,
+        planner_source = "llm"
+        planner_called = False
+        template = (
+            build_template_plan(
+                question,
+                history,
+                accessible,
+                self.catalog.bundle.glossary,
             )
-            plan = PlanResult.model_validate(parse_json_object(plan_response.content))
-        except (AppError, ValidationError) as exc:
-            logger.warning(
-                "planner failed; using deterministic fallback plan",
-                extra={"extra_fields": {"error": getattr(exc, "message", str(exc))}},
-            )
-            if kind not in {_KIND_ATTR, _KIND_TRADEOFF}:
-                return await self._delegate(
-                    question,
-                    user,
-                    request_id=request_id,
-                    conversation_id=conversation_id,
-                    agent_run_id=agent_run_id,
-                    data_source_id=data_source_id,
-                    retriever=retriever,
-                    history=history,
-                    memories=memories,
-                    emit=emitter,
-                )
-            plan = PlanResult(
-                route="multi",
-                reasoning="planner unavailable; answer the original question once",
-                steps=[PlanStep(question=question, purpose="直接分析原问题")],
-            )
+            if self.settings.multi_agent_plan_templates
+            else None
+        )
+        if template is not None:
+            plan = _plan_from_template(template)
             plan_response = LlmResponse(
                 content="{}",
                 model=getattr(self.llm, "name", "unknown"),
             )
+            planner_source = "template"
+        else:
+            planner_messages = build_planner_messages(
+                question,
+                history_text=_history_text(history),
+                metric_catalog=render_metric_catalog(accessible),
+                dimensions=", ".join(
+                    sorted({dim for spec in accessible.values() for dim in spec.dimensions})
+                ),
+                glossary_text=_glossary_text(self.catalog, question + " " + _history_text(history)),
+            )
+            plan: PlanResult | None = None
+            plan_response: LlmResponse | None = None
+            last_error: Exception | None = None
+            # Provider hiccups and truncated JSON are common enough to justify
+            # one retry; the deterministic fallback remains the last resort.
+            for attempt in range(2):
+                try:
+                    candidate_response = await self.llm.complete(
+                        planner_messages,
+                        json_mode=True,
+                        max_tokens=_PLANNER_MAX_TOKENS,
+                        extra_body={"thinking": {"type": "disabled"}},
+                    )
+                    candidate_plan = PlanResult.model_validate(
+                        parse_json_object(candidate_response.content)
+                    )
+                except (AppError, ValidationError) as exc:
+                    last_error = exc
+                    if attempt == 0:
+                        logger.warning(
+                            "planner failed; retrying once",
+                            extra={"extra_fields": {"error": getattr(exc, "message", str(exc))}},
+                        )
+                    continue
+                plan = candidate_plan
+                plan_response = candidate_response
+                planner_called = True
+                break
+            if plan is None or plan_response is None:
+                planner_source = "fallback"
+                logger.warning(
+                    "planner failed twice; using deterministic fallback plan",
+                    extra={
+                        "extra_fields": {"error": getattr(last_error, "message", str(last_error))}
+                    },
+                )
+                if kind not in {_KIND_ATTR, _KIND_TRADEOFF}:
+                    return await self._delegate(
+                        question,
+                        user,
+                        request_id=request_id,
+                        conversation_id=conversation_id,
+                        agent_run_id=agent_run_id,
+                        data_source_id=data_source_id,
+                        retriever=retriever,
+                        history=history,
+                        memories=memories,
+                        emit=emitter,
+                    )
+                plan = PlanResult(
+                    route="multi",
+                    reasoning="planner unavailable; answer the original question once",
+                    steps=[PlanStep(question=question, purpose="直接分析原问题")],
+                )
+                plan_response = LlmResponse(
+                    content="{}",
+                    model=getattr(self.llm, "name", "unknown"),
+                )
         planner_ms = int((time.perf_counter() - planner_started) * 1000)
 
         steps = _sanitize_steps(
@@ -455,28 +671,22 @@ class MultiAgentRunner:
                 )
 
         await self._status(emitter, "planned", f"已拆解为 {len(steps)} 个只读子问题")
-        results: list[tuple[PlanStep, AgentOutcome]] = []
-        for index, step in enumerate(steps):
-            await self._status(
-                emitter,
-                "executing",
-                f"正在执行子问题 {index + 1}/{len(steps)}：{step.question}",
-            )
-            outcome = await self._run_sub_question(
-                step,
-                user,
-                request_id=request_id,
-                conversation_id=conversation_id,
-                agent_run_id=agent_run_id,
-                data_source_id=data_source_id,
-                retriever=retriever,
-                history=history,
-                memories=memories,
-                emit=emitter,
-                index=index,
-                retry_on_failure=kind in {_KIND_ATTR, _KIND_TRADEOFF},
-            )
-            results.append((step, outcome))
+        subqueries_started = time.perf_counter()
+        results = await self._run_steps(
+            steps,
+            user,
+            request_id=request_id,
+            conversation_id=conversation_id,
+            agent_run_id=agent_run_id,
+            data_source_id=data_source_id,
+            retriever=retriever,
+            history=history,
+            memories=memories,
+            emit=emitter,
+            start_index=0,
+            kind=kind,
+        )
+        subqueries_ms = int((time.perf_counter() - subqueries_started) * 1000)
 
         if not any(outcome.status == "success" for _, outcome in results):
             return await self._delegate(
@@ -494,7 +704,7 @@ class MultiAgentRunner:
 
         observer_started = time.perf_counter()
         await self._status(emitter, "observing", "正在检查证据是否足够")
-        observed, observer_llm_response = await self._observe(
+        observed = self._observe(
             question,
             history=history,
             results=results,
@@ -505,19 +715,10 @@ class MultiAgentRunner:
             observed.followups,
             limit=self.settings.multi_agent_max_followups,
         )
-        if _needs_amount_delta(question, history, results):
-            followups = _sanitize_steps(
-                [*followups, _delta_followup(steps)],
-                limit=self.settings.multi_agent_max_followups,
-            )
-        for index, step in enumerate(followups):
-            await self._status(
-                emitter,
-                "executing",
-                f"证据缺口，补充查询 {index + 1}/{len(followups)}：{step.question}",
-            )
-            outcome = await self._run_sub_question(
-                step,
+        if followups:
+            followup_started = time.perf_counter()
+            followup_results = await self._run_steps(
+                followups,
                 user,
                 request_id=request_id,
                 conversation_id=conversation_id,
@@ -527,10 +728,11 @@ class MultiAgentRunner:
                 history=history,
                 memories=memories,
                 emit=emitter,
-                index=len(steps) + index,
-                retry_on_failure=kind in {_KIND_ATTR, _KIND_TRADEOFF},
+                start_index=len(steps),
+                kind=kind,
             )
-            results.append((step, outcome))
+            subqueries_ms += int((time.perf_counter() - followup_started) * 1000)
+            results.extend(followup_results)
 
         if not any(outcome.status == "success" for _, outcome in results):
             return await self._delegate(
@@ -567,11 +769,13 @@ class MultiAgentRunner:
             results,
             answer=answer,
             planner_response=plan_response,
-            observer_llm_response=observer_llm_response,
             synthesis_response=synthesis_response,
+            planner_called=planner_called,
+            planner_source=planner_source,
             planner_ms=planner_ms,
             observer_ms=observer_ms,
             synthesis_ms=synthesis_ms,
+            subqueries_ms=subqueries_ms,
             latency_ms=latency_ms,
         )
         await emitter(AgentEvent(event="message", data={"content": answer}))
@@ -580,6 +784,7 @@ class MultiAgentRunner:
             extra={
                 "extra_fields": {
                     "status": outcome.status,
+                    "plan_source": planner_source,
                     "sub_questions": len(results),
                     "latency_ms": latency_ms,
                 }
@@ -595,6 +800,76 @@ class MultiAgentRunner:
     ) -> AgentOutcome:
         """Use the original single agent unchanged for simple/ambiguous questions."""
         return await self.single.run(question, user, **kwargs)
+
+    async def _run_steps(
+        self,
+        steps: list[PlanStep],
+        user: UserContext,
+        *,
+        request_id: str,
+        conversation_id: str | None,
+        agent_run_id: uuid.UUID | None,
+        data_source_id: uuid.UUID | None,
+        retriever: RagRetriever | None,
+        history: list[dict[str, Any]],
+        memories: list[MemorySnippet],
+        emit: EventEmitter,
+        start_index: int,
+        kind: QuestionKind,
+    ) -> list[tuple[PlanStep, AgentOutcome]]:
+        """Run independent sub-questions concurrently, bounded by a semaphore."""
+        if not steps:
+            return []
+        concurrency = max(1, self.settings.multi_agent_max_parallel)
+        await self._status(
+            emit,
+            "executing",
+            f"并行执行 {len(steps)} 个只读子问题（并发 {min(concurrency, len(steps))}）",
+        )
+        semaphore = asyncio.Semaphore(concurrency)
+
+        async def run_one(
+            offset: int,
+            step: PlanStep,
+        ) -> tuple[int, PlanStep, AgentOutcome]:
+            async with semaphore:
+                await self._status(
+                    emit,
+                    "executing",
+                    f"子问题 {offset + 1}/{len(steps)} 开始：{step.question}",
+                )
+                try:
+                    outcome = await self._run_sub_question(
+                        step,
+                        user,
+                        request_id=request_id,
+                        conversation_id=conversation_id,
+                        agent_run_id=agent_run_id,
+                        data_source_id=data_source_id,
+                        retriever=retriever,
+                        history=history,
+                        memories=memories,
+                        emit=emit,
+                        index=start_index + offset,
+                        retry_on_failure=kind in {_KIND_ATTR, _KIND_TRADEOFF},
+                    )
+                except Exception:  # noqa: BLE001 - one sub-question must not kill the run
+                    logger.exception(
+                        "sub-question failed unexpectedly",
+                        extra={"extra_fields": {"question": step.question}},
+                    )
+                    outcome = AgentOutcome(
+                        question=step.question,
+                        status="error",
+                        error=AgentErrorInfo(code=5000, message="sub-question failed"),
+                    )
+                return offset, step, outcome
+
+        gathered = await asyncio.gather(
+            *(run_one(offset, step) for offset, step in enumerate(steps))
+        )
+        gathered.sort(key=lambda item: item[0])
+        return [(step, outcome) for _offset, step, outcome in gathered]
 
     async def _run_sub_question(
         self,
@@ -618,6 +893,7 @@ class MultiAgentRunner:
             if event.event in {"sql", "table", "citation"}:
                 await emit(event)
 
+        precomputed = _precomputed_intent(step)
         outcome = await self.single.run(
             step.question,
             user,
@@ -629,6 +905,7 @@ class MultiAgentRunner:
             history=history,
             memories=memories,
             emit=forward,
+            precomputed_intent=precomputed,
         )
         if retry_on_failure and outcome.status in {"error", "clarify", "refused"}:
             # Business-analysis sub-questions occasionally hit a model/provider
@@ -646,46 +923,63 @@ class MultiAgentRunner:
                 history=history,
                 memories=memories,
                 emit=forward,
+                precomputed_intent=precomputed,
             )
             if retry.status == "success":
                 return retry
         return outcome
 
-    async def _observe(
+    def _observe(
         self,
         question: str,
         *,
         history: list[dict[str, Any]],
         results: list[tuple[PlanStep, AgentOutcome]],
         kind: QuestionKind,
-    ) -> tuple[ObserverResult, LlmResponse | None]:
-        plan_text = "\n".join(
-            f"{index}. {step.question}（{step.purpose or '无说明'}）"
-            for index, (step, _outcome) in enumerate(results, start=1)
-        )
-        try:
-            response = await self.llm.complete(
-                build_observer_messages(
-                    question,
-                    history_text=_history_text(history),
-                    plan_text=plan_text,
-                    evidence_text=_evidence_text(results, max_rows=5),
-                ),
-                json_mode=True,
-                max_tokens=_OBSERVER_MAX_TOKENS,
+    ) -> ObserverResult:
+        """Deterministic evidence check; no LLM call unless we add a follow-up.
+
+        The planner already enforces the business evidence rules. This check
+        covers the remaining mechanical gaps: failed sub-questions, a missing
+        amount delta and a missing net GMV basis.
+        """
+        successes = [outcome for _step, outcome in results if outcome.status == "success"]
+        if not successes:
+            return ObserverResult(
+                sufficient=False,
+                missing=["没有成功的只读查询"],
             )
-            observed = ObserverResult.model_validate(parse_json_object(response.content))
-        except (AppError, ValidationError):
-            successes = [outcome for _step, outcome in results if outcome.status == "success"]
-            minimum = 2 if kind in {_KIND_ATTR, _KIND_TRADEOFF} else 1
-            return ObserverResult(sufficient=len(successes) >= minimum), None
-        return (
-            ObserverResult(
-                sufficient=observed.sufficient,
-                missing=observed.missing[:4],
-                followups=observed.followups,
-            ),
-            response,
+
+        missing: list[str] = []
+        failed = [step.question for step, outcome in results if outcome.status != "success"]
+        if failed:
+            missing.append("未完成的子问题：" + "；".join(failed[:3]))
+
+        steps = [step for step, _outcome in results]
+        followups: list[PlanStep] = []
+        if _needs_amount_delta(question, history, results):
+            followups.append(_delta_followup(steps))
+            missing.append("缺少变化额绝对值")
+        if _needs_net_gmv(question, history, results):
+            followups.append(_net_gmv_followup(steps))
+            missing.append("缺少净 GMV 比较基础")
+        for step, outcome in results:
+            if outcome.status == "success" and _needs_period_split(step, outcome):
+                followups.append(_period_split_followup(step))
+                missing.append("驱动的对比期被汇总成单行")
+                break
+        prior_quarter = _needs_prior_quarter(question, history, results)
+        if prior_quarter is not None:
+            followups.append(_prior_quarter_followup(steps, prior_quarter))
+            missing.append("缺少上一季度对比基准")
+
+        # `kind` is accepted to keep the observer contract stable; the evidence
+        # checks above already differentiate attribution/trade-off questions.
+        _ = kind
+        return ObserverResult(
+            sufficient=not missing,
+            missing=missing[:4],
+            followups=followups,
         )
 
     async def _synthesize(
@@ -700,7 +994,7 @@ class MultiAgentRunner:
                 build_synthesis_messages(
                     question,
                     history_text=_history_text(history),
-                    evidence_text=_evidence_text(results, max_rows=10),
+                    evidence_text=_evidence_text(results, max_rows=5),
                 ),
                 json_mode=False,
                 max_tokens=_SYNTHESIS_MAX_TOKENS,
@@ -725,11 +1019,13 @@ class MultiAgentRunner:
         *,
         answer: str,
         planner_response: LlmResponse,
-        observer_llm_response: LlmResponse | None,
         synthesis_response: LlmResponse,
+        planner_called: bool,
+        planner_source: str,
         planner_ms: int,
         observer_ms: int,
         synthesis_ms: int,
+        subqueries_ms: int,
         latency_ms: int,
     ) -> AgentOutcome:
         successful = [
@@ -746,20 +1042,21 @@ class MultiAgentRunner:
         citations: list[Any] = []
         seen_citations: set[tuple[str, str]] = set()
         stage_timings: dict[str, int] = {
-            "plan_llm": planner_ms,
-            "observe_llm": observer_ms,
+            "observer": observer_ms,
             "synthesis_llm": synthesis_ms,
+            "subqueries_wall": subqueries_ms,
         }
+        if planner_called:
+            stage_timings["plan_llm"] = planner_ms
+        else:
+            stage_timings[f"plan_{planner_source}"] = planner_ms
         prompt_tokens = (
             planner_response.usage.prompt_tokens + synthesis_response.usage.prompt_tokens
         )
         completion_tokens = (
             planner_response.usage.completion_tokens + synthesis_response.usage.completion_tokens
         )
-        if observer_llm_response is not None:
-            prompt_tokens += observer_llm_response.usage.prompt_tokens
-            completion_tokens += observer_llm_response.usage.completion_tokens
-        llm_calls = 2 + (1 if observer_llm_response is not None else 0)
+        llm_calls = 1 + (1 if planner_called else 0)
         step_count = 3
         for _step, outcome in results:
             for table in outcome.tables:

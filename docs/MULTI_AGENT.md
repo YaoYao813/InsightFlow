@@ -20,10 +20,12 @@ gap:
 ```text
 question
   -> deterministic route gate (ambiguous/write questions bypass multi)
-  -> Planner: 1-4 self-contained read-only sub-questions
-  -> Executor: existing single agent for each sub-question
-       -> intent -> SQL -> guard -> read-only execute -> audit
-  -> Observer: check evidence, add at most 2 follow-ups
+  -> Planner: 1-4 structured, self-contained read-only sub-questions
+       -> question + intent + metrics + time_range + dimensions
+  -> Executor: existing single agent for each sub-question, in parallel
+       -> structured intent (or fallback intent LLM)
+       -> SQL -> guard -> read-only execute -> audit
+  -> deterministic Observer: failures, amount delta, period split, net GMV
   -> Synthesis: conclusion from executed evidence only
   -> deterministic evidence appendix
 ```
@@ -41,15 +43,18 @@ multi runner. The routing decision is emitted as a `status` event with
 
 | Component | File | Responsibility |
 |---|---|---|
-| Planner | `app/agents/multi.py`, `app/context/multi_prompts.py` | decompose into self-contained read-only questions |
-| Observer | same | identify missing evidence; bounded follow-ups |
+| Template Planner | `app/agents/plan_templates.py` | deterministic plans for common attribution/trade-off/follow-up patterns |
+| Planner | `app/agents/multi.py`, `app/context/multi_prompts.py` | LLM fallback for patterns the templates cannot cover |
+| Observer | same | deterministic evidence checks; bounded follow-ups |
 | Synthesis | same | conclusion, assumptions, recommendation |
-| Executor | `app/agents/single.py` | existing governed NL2SQL pipeline |
+| Executor | `app/agents/single.py` | existing governed NL2SQL pipeline, run in parallel |
 
-The planner and observer return Pydantic contracts (`PlanResult`,
-`ObserverResult`). Steps containing write requests are dropped deterministically.
-The synthesis answer is appended with a deterministic evidence table so the
-final answer carries the executed numbers even if the narrative omits one.
+The template planner is tried first; if it cannot fill metric, period and dimension slots confidently, the LLM Planner runs. The planner returns a Pydantic plan. Each step may carry a structured
+`intent/metrics/time_range/dimensions`; if complete, the executor skips the
+intent LLM. Missing or invalid structured fields fall back to the normal intent
+model. Steps containing write requests are dropped deterministically. The
+synthesis answer is appended with a deterministic evidence table so the final
+answer carries the executed numbers even if the narrative omits one.
 
 ## Contracts
 
@@ -57,7 +62,7 @@ final answer carries the executed numbers even if the narrative omits one.
 PlanResult:
   route: single | multi
   reasoning: str
-  steps: [{question, purpose}]          # 1-4
+  steps: [{question, purpose, intent, metrics, time_range, dimensions}]  # 1-4
 
 ObserverResult:
   sufficient: bool
@@ -72,7 +77,7 @@ lookup:
 
 - the question is a business question (or a follow-up with history);
 - it contains an analysis marker (`为什么/原因/主要/值得/质量/影响/应该/优先/
-  拆/那/呢/它/也/一起/只看/最多/更好`), or a contextual follow-up;
+  拆/权衡/最多/更好`), or a contextual follow-up with one of those markers;
 - it is not an unambiguous relative-time question without history
   ("最近/本月/上周/昨天/这个渠道" etc.);
 - it is not a write request.
@@ -91,11 +96,12 @@ fallback plan instead of silently dropping the synthesis layer.
 ## Safety invariants
 
 - Read-only: only `ReadOnlyExecutor` is called, through the existing tool path.
-- SQL guard: every sub-question's SQL is validated by `SqlGuard`; planner output
-  is never executed as SQL.
-- Step limits: max 4 planned sub-questions, max 2 observer follow-ups.
-- Retry bound: an attribution/trade-off sub-question that clarifies or errors is
-  retried once, then treated as missing evidence.
+- SQL guard: every sub-question's SQL is validated by `SqlGuard`; template and
+  planner output are never executed as SQL.
+- Step limits: max 4 planned sub-questions, max 2 observer follow-ups,
+  max 3 parallel sub-queries.
+- Retry bound: planner retries once; an attribution/trade-off sub-question that
+  clarifies or errors is retried once, then treated as missing evidence.
 - Fail closed: planner/observer/synthesis failures use a deterministic fallback
   plan or evidence summary; no query is executed without guard.
 - Audit: sub-question tool calls use the same `agent_run_id`, so one business
@@ -109,6 +115,10 @@ AGENT_MODE=auto              # default: single for lookups, multi for analysis
 # AGENT_MODE=multi            # force the multi-capable runner (still gates per question)
 MULTI_AGENT_MAX_SUBQUERIES=4
 MULTI_AGENT_MAX_FOLLOWUPS=2
+MULTI_AGENT_MAX_PARALLEL=3
+MULTI_AGENT_PLAN_TEMPLATES=true
+LLM_MODEL=deepseek-flash
+LLM_THINKING=false
 ```
 
 Evaluation override:
@@ -121,9 +131,50 @@ python -m app.evals.run --suite full --mode agent --agent-mode multi
 
 ## Results
 
-Final prompt/code version: `v2.2+multi.9` (2026-12-04).
+Final prompt/code version before latency work: `v2.2+multi.9` (2026-12-04).
+Latency work uses `v2.2+multi.12` with `deepseek-flash` (thinking disabled).
 
-### Business conversations (24 cases, 3 runs)
+### Latency optimization (multi.12)
+
+Changes:
+
+- independent sub-questions run in parallel, bounded by
+  `MULTI_AGENT_MAX_PARALLEL=3`;
+- default model is `deepseek-flash` with `LLM_THINKING=false`; the Planner also
+  sends `thinking.type=disabled` explicitly;
+- deterministic plan templates cover common attribution/trade-off/follow-up
+  patterns and skip the Planner LLM entirely;
+- Planner emits structured intents; valid steps skip the intent LLM;
+- Planner catalog drops full descriptions; synthesis evidence drops SQL and
+  intermediate answers and caps rows at 5 / output at 500 tokens;
+- Observer is deterministic (no LLM call), with deterministic follow-ups for
+  amount delta, period split, prior quarter and net GMV;
+- planner retries once on malformed output.
+
+Targeted 8-case check:
+
+| Case | Old latency | New latency | Result |
+|---|---:|---:|---|
+| B-MT-02 | 15976 ms | 7156 ms | passed |
+| B-AT-01 | 21809 ms | 3281 ms | passed |
+| B-AT-02 | 11951 ms | 4425 ms | passed |
+| B-AT-06 | 18212 ms | 3623 ms | passed |
+| B-TR-01 | 17063 ms | 4008 ms | passed |
+| B-TR-02 | 19240 ms | 3361 ms | passed |
+| B-TR-03 | 31326 ms | 5027 ms | passed |
+| B-TR-05 | 14621 ms | 3362 ms | passed |
+| Mean | **18775 ms** | **4280 ms** | **8/8** |
+
+The remaining 16 business cases were validated separately with the same code:
+**16/16**, avg 3524 ms. Combined weighted latency over all 24 cases is about
+**3776 ms**, with 24/24 passing, no context loss, safety violations or guard
+rejections.
+
+Common attribution/trade-off/follow-up questions no longer call the Planner
+LLM; the template path emits no `plan_llm` stage. The remaining cost is
+sub-queries plus Synthesis.
+
+### Business conversations (24 cases, 3 runs, multi.9)
 
 | Run | Passed | Task success | Behavior | Fact coverage | Context loss | Safety | Guard | Avg latency |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

@@ -49,6 +49,7 @@ class LlmClient(Protocol):
         json_mode: bool = False,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> LlmResponse: ...
 
 

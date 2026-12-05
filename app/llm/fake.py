@@ -40,6 +40,7 @@ class FakeLlmClient:
         json_mode: bool = False,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> LlmResponse:
         self.calls.append(list(messages))
         if self._responder is not None:
@@ -70,6 +71,7 @@ class DisabledLlmClient:
         json_mode: bool = False,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> LlmResponse:
         raise LlmError(
             "LLM is not configured; set LLM_API_KEY in .env to enable natural-language queries"

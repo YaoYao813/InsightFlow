@@ -58,7 +58,8 @@ class Settings(BaseSettings):
 
     llm_api_key: str = Field(default="", repr=False)
     llm_base_url: str = "https://api.deepseek.com"
-    llm_model: str = "deepseek-chat"
+    llm_model: str = "deepseek-flash"
+    llm_thinking: bool = False
     llm_temperature: float = 0.0
     llm_timeout_seconds: float = Field(default=60.0, ge=1.0)
     llm_max_tokens: int = Field(default=2000, ge=64)
@@ -77,6 +78,8 @@ class Settings(BaseSettings):
     agent_mode: Literal["auto", "single", "multi"] = "auto"
     multi_agent_max_subqueries: int = Field(default=4, ge=1, le=6)
     multi_agent_max_followups: int = Field(default=2, ge=0, le=4)
+    multi_agent_max_parallel: int = Field(default=3, ge=1, le=4)
+    multi_agent_plan_templates: bool = True
 
     chat_rate_limit: int = Field(default=10, ge=1)
     eval_rate_limit: int = Field(default=2, ge=1)

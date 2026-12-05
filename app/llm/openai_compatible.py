@@ -34,6 +34,7 @@ class OpenAICompatibleClient:
         temperature: float = 0.0,
         timeout_seconds: float = 60.0,
         max_tokens: int = 2000,
+        thinking: bool | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.api_key = api_key
@@ -42,6 +43,7 @@ class OpenAICompatibleClient:
         self.temperature = temperature
         self.timeout_seconds = timeout_seconds
         self.max_tokens = max_tokens
+        self.thinking = thinking
         self.transport = transport
         self._client: httpx.AsyncClient | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -73,6 +75,7 @@ class OpenAICompatibleClient:
         temperature: float | None = None,
         max_tokens: int | None = None,
         stream: bool = False,
+        extra_body: dict[str, Any] | None = None,
     ) -> LlmResponse:
         payload: dict[str, Any] = {
             "model": self.model,
@@ -85,6 +88,10 @@ class OpenAICompatibleClient:
             payload["response_format"] = {"type": "json_object"}
         if stream:
             payload["stream_options"] = {"include_usage": True}
+        if self.thinking is False:
+            payload["thinking"] = {"type": "disabled"}
+        if extra_body:
+            payload.update(extra_body)
 
         started = time.perf_counter()
         connect_ms: int | None = None

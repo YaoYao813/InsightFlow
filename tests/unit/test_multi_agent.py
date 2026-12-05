@@ -1,7 +1,8 @@
-"""Multi-agent orchestration: planning, delegation, evidence and fallback."""
+"""Multi-agent orchestration: planning, parallel execution, evidence and fallback."""
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 from app.agents.auto import AutoAgentRunner
@@ -11,9 +12,14 @@ from app.agents.multi import (
     MultiAgentRunner,
     PlanStep,
     _needs_amount_delta,
+    _needs_net_gmv,
+    _needs_period_split,
+    _needs_prior_quarter,
+    _precomputed_intent,
     _sanitize_steps,
     should_use_multi,
 )
+from app.agents.plan_templates import build_template_plan
 from app.agents.single import SingleAgentRunner, _format_cell
 from app.core.auth import UserContext
 from app.core.config import Settings
@@ -24,6 +30,7 @@ from app.sql.executor import ColumnMeta, ReadOnlyExecutor
 from app.tools.sql_execute import build_default_registry
 
 QUESTION = "2025 年 11 月各渠道 GMV 为什么变化？"
+COMPARISON_QUESTION = "2025 年 11 月 GMV 相比 10 月增长多少？主要原因是什么？"
 GOLD_SQL = (
     "SELECT COUNT(DISTINCT order_id) AS order_count FROM fact_order "
     "WHERE order_status <> 'cancelled' "
@@ -62,6 +69,24 @@ SYNTHESIS = (
     "口径说明：这里使用语义层 GMV 和订单数定义，可能受季节性因素影响。"
     "建议下一步重点关注下降渠道，并按退款原因继续下钻。"
 )
+STRUCTURED_STEPS = [
+    {
+        "question": "2025 年 11 月各渠道 GMV 是多少？",
+        "purpose": "定位渠道变化",
+        "intent": "comparison",
+        "metrics": ["gmv"],
+        "time_range": {"start": "2025-11-01", "end": "2025-11-30"},
+        "dimensions": ["channel"],
+    },
+    {
+        "question": "2025 年 11 月支付订单数是多少？",
+        "purpose": "检查订单驱动",
+        "intent": "metric_query",
+        "metrics": ["order_count"],
+        "time_range": {"start": "2025-11-01", "end": "2025-11-30"},
+        "dimensions": [],
+    },
+]
 
 
 def _user() -> UserContext:
@@ -106,7 +131,13 @@ def _auto(
     return AutoAgentRunner(_single(llm, executor, catalog, settings))
 
 
-async def test_multi_agent_plans_executes_observes_and_synthesizes(
+def _serial(settings: Settings) -> Settings:
+    return settings.model_copy(
+        update={"multi_agent_max_parallel": 1, "multi_agent_plan_templates": False}
+    )
+
+
+async def test_multi_agent_plans_executes_and_synthesizes(
     executor: ReadOnlyExecutor,
     catalog: SemanticCatalog,
     app_settings: Settings,
@@ -131,7 +162,6 @@ async def test_multi_agent_plans_executes_observes_and_synthesizes(
             {"sql": CHANNEL_SQL},
             INTENT_ORDERS,
             {"sql": GOLD_SQL},
-            {"sufficient": True, "missing": [], "followups": []},
             SYNTHESIS,
         ]
     )
@@ -140,7 +170,12 @@ async def test_multi_agent_plans_executes_observes_and_synthesizes(
     async def emit(event: AgentEvent) -> None:
         events.append(event)
 
-    outcome = await _runner(llm, executor, catalog, app_settings).run(
+    outcome = await _runner(
+        llm,
+        executor,
+        catalog,
+        _serial(app_settings),
+    ).run(
         QUESTION,
         _user(),
         request_id="req_multi",
@@ -150,16 +185,55 @@ async def test_multi_agent_plans_executes_observes_and_synthesizes(
     assert outcome.status == "success"
     assert outcome.answer and "主要结论" in outcome.answer
     assert "证据明细" in outcome.answer
-    assert outcome.llm_calls == 7  # planner + 2*(intent+sql) + observer + synthesis
-    assert outcome.prompt_version.endswith("+multi.9")
-    assert {"plan_llm", "observe_llm", "synthesis_llm"} <= set(outcome.stage_timings)
+    assert outcome.llm_calls == 6  # planner + 2*(intent+sql) + synthesis
+    assert outcome.prompt_version.endswith("+multi.12")
+    assert {"plan_llm", "observer", "synthesis_llm", "subqueries_wall"} <= set(
+        outcome.stage_timings
+    )
+    assert "observe_llm" not in outcome.stage_timings
     assert outcome.row_count >= 1
     assert len([event for event in events if event.event == "sql"]) == 2
     assert len([event for event in events if event.event == "table"]) == 2
     assert len([event for event in events if event.event == "message"]) == 1
 
 
-async def test_multi_agent_runs_observer_followup(
+async def test_structured_plan_skips_intent_llm(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    llm = FakeLlmClient(
+        [
+            {"route": "multi", "reasoning": "结构化计划", "steps": STRUCTURED_STEPS},
+            {"sql": CHANNEL_SQL},
+            {"sql": GOLD_SQL},
+            SYNTHESIS,
+        ]
+    )
+    events: list[AgentEvent] = []
+
+    async def emit(event: AgentEvent) -> None:
+        events.append(event)
+
+    outcome = await _runner(
+        llm,
+        executor,
+        catalog,
+        _serial(app_settings),
+    ).run(
+        QUESTION,
+        _user(),
+        request_id="req_structured",
+        emit=emit,
+    )
+
+    assert outcome.status == "success"
+    assert outcome.llm_calls == 4  # planner + 2 SQL + synthesis
+    assert "intent_llm" not in outcome.stage_timings
+    assert len([event for event in events if event.event == "sql"]) == 2
+
+
+async def test_deterministic_observer_adds_delta_followup(
     executor: ReadOnlyExecutor,
     catalog: SemanticCatalog,
     app_settings: Settings,
@@ -172,23 +246,16 @@ async def test_multi_agent_runs_observer_followup(
                     {
                         "question": "2025 年 11 月各渠道 GMV 是多少？",
                         "purpose": "定位渠道变化",
+                        "intent": "comparison",
+                        "metrics": ["gmv"],
+                        "time_range": {"start": "2025-11-01", "end": "2025-11-30"},
+                        "dimensions": ["channel"],
                     }
                 ],
             },
+            {"sql": CHANNEL_SQL},
             INTENT_GMV,
             {"sql": CHANNEL_SQL},
-            {
-                "sufficient": False,
-                "missing": ["缺少订单驱动"],
-                "followups": [
-                    {
-                        "question": "2025 年 11 月支付订单数是多少？",
-                        "purpose": "补齐订单驱动",
-                    }
-                ],
-            },
-            INTENT_ORDERS,
-            {"sql": GOLD_SQL},
             SYNTHESIS,
         ]
     )
@@ -197,15 +264,20 @@ async def test_multi_agent_runs_observer_followup(
     async def emit(event: AgentEvent) -> None:
         events.append(event)
 
-    outcome = await _runner(llm, executor, catalog, app_settings).run(
-        QUESTION,
+    outcome = await _runner(
+        llm,
+        executor,
+        catalog,
+        _serial(app_settings),
+    ).run(
+        COMPARISON_QUESTION,
         _user(),
-        request_id="req_followup",
+        request_id="req_delta",
         emit=emit,
     )
 
     assert outcome.status == "success"
-    assert outcome.llm_calls == 7
+    assert outcome.llm_calls == 5  # planner + 2 queries + synthesis
     assert len([event for event in events if event.event == "sql"]) == 2
 
 
@@ -236,7 +308,7 @@ async def test_simple_question_delegates_to_single_agent(
     assert outcome.prompt_version == "v2.2"
 
 
-async def test_planner_failure_uses_deterministic_fallback_plan(
+async def test_planner_retries_once(
     executor: ReadOnlyExecutor,
     catalog: SemanticCatalog,
     app_settings: Settings,
@@ -248,24 +320,178 @@ async def test_planner_failure_uses_deterministic_fallback_plan(
         if calls["count"] == 1:
             raise LlmError("planner unavailable")
         if calls["count"] == 2:
-            return INTENT_ORDERS
+            return {"route": "multi", "steps": STRUCTURED_STEPS}
         if calls["count"] == 3:
-            return {"sql": GOLD_SQL}
+            return {"sql": CHANNEL_SQL}
         if calls["count"] == 4:
-            return {"sufficient": True, "missing": [], "followups": []}
+            return {"sql": GOLD_SQL}
         return SYNTHESIS
 
     llm = FakeLlmClient(responder=responder)
-    outcome = await _runner(llm, executor, catalog, app_settings).run(
+    outcome = await _runner(
+        llm,
+        executor,
+        catalog,
+        _serial(app_settings),
+    ).run(
+        QUESTION,
+        _user(),
+        request_id="req_retry",
+    )
+
+    assert outcome.status == "success"
+    assert calls["count"] == 5  # failed planner + retried plan + 2 SQL + synthesis
+    assert outcome.llm_calls == 4
+    assert outcome.prompt_version.endswith("+multi.12")
+
+
+async def test_planner_failure_falls_back_to_one_query(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    calls = {"count": 0}
+
+    def responder(messages):  # noqa: ANN001, ANN202
+        calls["count"] += 1
+        if calls["count"] <= 2:
+            raise LlmError("planner unavailable")
+        if calls["count"] == 3:
+            return INTENT_ORDERS
+        if calls["count"] == 4:
+            return {"sql": GOLD_SQL}
+        return SYNTHESIS
+
+    llm = FakeLlmClient(responder=responder)
+    outcome = await _runner(llm, executor, catalog, _serial(app_settings)).run(
         QUESTION,
         _user(),
         request_id="req_fallback",
     )
 
     assert outcome.status == "success"
-    assert calls["count"] == 5  # failed planner + sub intent/sql + observer + synthesis
-    assert outcome.llm_calls == 5
-    assert outcome.prompt_version.endswith("+multi.9")
+    assert calls["count"] == 5
+    assert outcome.llm_calls == 3
+    assert outcome.prompt_version.endswith("+multi.12")
+
+
+async def test_parallel_steps_respect_concurrency_limit(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+    monkeypatch,  # noqa: ANN001
+) -> None:
+    settings = app_settings.model_copy(update={"multi_agent_max_parallel": 2})
+    runner = _runner(FakeLlmClient([]), executor, catalog, settings)
+    active = 0
+    max_active = 0
+
+    async def fake_run_sub(step, user, **kwargs):  # noqa: ANN001, ANN202
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.02)
+        active -= 1
+        return AgentOutcome(question=step.question, status="success", answer="ok")
+
+    monkeypatch.setattr(runner, "_run_sub_question", fake_run_sub)
+
+    async def emit(event):  # noqa: ANN001, ANN202
+        return None
+
+    steps = [PlanStep(question=f"子问题 {index}") for index in range(3)]
+    results = await runner._run_steps(
+        steps,
+        _user(),
+        request_id="req_parallel",
+        conversation_id=None,
+        agent_run_id=None,
+        data_source_id=None,
+        retriever=None,
+        history=[],
+        memories=[],
+        emit=emit,
+        start_index=0,
+        kind="attribution",
+    )
+
+    assert max_active == 2
+    assert [outcome.question for _step, outcome in results] == [step.question for step in steps]
+
+
+def test_plan_templates_cover_common_patterns(catalog: SemanticCatalog) -> None:
+    metrics = catalog.accessible_metrics(["admin"])
+    glossary = catalog.bundle.glossary
+
+    attribution = build_template_plan(
+        "对比 2025 年 11 月和 12 月，哪个渠道 GMV 下降最多？为什么？",
+        [],
+        metrics,
+        glossary,
+    )
+    assert attribution is not None
+    assert len(attribution.steps) == 2
+    assert all("gmv" in step.metrics for step in attribution.steps)
+    assert all(step.dimensions == ("channel",) for step in attribution.steps)
+
+    tradeoff = build_template_plan(
+        "2025 年 11 月 GMV 涨但退款率也涨，哪个影响更大？",
+        [],
+        metrics,
+        glossary,
+    )
+    assert tradeoff is not None
+    assert len(tradeoff.steps) == 1
+    assert "净 GMV" in tradeoff.steps[0].question
+
+    followup = build_template_plan(
+        "那新客呢？",
+        [{"role": "user", "content": "2025 年 11 月各渠道 GMV 是多少？"}],
+        metrics,
+        glossary,
+    )
+    assert followup is not None
+    assert len(followup.steps) == 2
+    assert all("new_user_gmv" in step.metrics for step in followup.steps)
+
+    refund_followup = build_template_plan(
+        "它的退款原因呢？",
+        [
+            {"role": "user", "content": "2025 年退款金额最高的品类是哪个？"},
+            {
+                "role": "assistant",
+                "content": "结果：category_name=数码；refund_amount=36,070.27",
+            },
+        ],
+        metrics,
+        glossary,
+    )
+    assert refund_followup is not None
+    assert any("数码" in step.question for step in refund_followup.steps)
+
+    assert build_template_plan("今天天气怎么样？", [], metrics, glossary) is None
+
+
+async def test_template_plan_skips_planner_llm(
+    executor: ReadOnlyExecutor,
+    catalog: SemanticCatalog,
+    app_settings: Settings,
+) -> None:
+    settings = app_settings.model_copy(
+        update={"multi_agent_max_parallel": 1, "multi_agent_plan_templates": True}
+    )
+    llm = FakeLlmClient([{"sql": CHANNEL_SQL}, SYNTHESIS])
+    outcome = await _runner(llm, executor, catalog, settings).run(
+        QUESTION,
+        _user(),
+        request_id="req_template",
+    )
+
+    assert outcome.status == "success"
+    assert outcome.llm_calls == 2  # one SQL + synthesis, no planner LLM
+    assert "plan_template" in outcome.stage_timings
+    assert "plan_llm" not in outcome.stage_timings
+    assert outcome.prompt_version.endswith("+multi.12")
 
 
 def test_planner_steps_drop_write_requests() -> None:
@@ -284,6 +510,7 @@ def _outcome_with_columns(*names: str) -> AgentOutcome:
     return AgentOutcome(
         question="q",
         status="success",
+        row_count=1,
         columns=[ColumnMeta(name=name, type="VARCHAR") for name in names],
     )
 
@@ -310,6 +537,35 @@ def test_percentage_column_names_are_formatted_as_percent() -> None:
     assert _format_cell(0.0436, "refund_rate") == "4.36%"
 
 
+def test_precomputed_intent_is_typed_and_validated() -> None:
+    intent = _precomputed_intent(
+        PlanStep(
+            question="2025 年 11 月各渠道 GMV",
+            intent="comparison",
+            metrics=["gmv"],
+            time_range={"start": "2025-11-01", "end": "2025-11-30"},
+            dimensions=["channel"],
+        )
+    )
+    assert intent is not None
+    assert intent.metrics == ["gmv"]
+    assert intent.dimensions == ["channel"]
+    assert intent.time_range is not None
+    assert intent.time_range.start.isoformat() == "2025-11-01"
+
+    assert _precomputed_intent(PlanStep(question="没有指标")) is None
+    assert (
+        _precomputed_intent(
+            PlanStep(
+                question="坏时间",
+                metrics=["gmv"],
+                time_range={"start": "not-a-date", "end": "2025-11-30"},
+            )
+        )
+        is None
+    )
+
+
 def test_comparison_without_amount_delta_is_detected() -> None:
     results = [
         (PlanStep(question="各渠道 10 月和 11 月 GMV"), _outcome_with_columns("channel", "gmv"))
@@ -323,6 +579,42 @@ def test_comparison_without_amount_delta_is_detected() -> None:
         )
     ]
     assert not _needs_amount_delta("11 月 GMV 比 10 月增长多少？", [], results_with_delta)
+
+
+def test_driver_query_must_keep_comparison_periods() -> None:
+    step = PlanStep(question="2025 年 11 月和 12 月，搜索引擎的订单数和客单价分别是多少？")
+    assert _needs_period_split(step, _outcome_with_columns("order_count", "aov"))
+    assert not _needs_period_split(step, _outcome_with_columns("month", "order_count", "aov"))
+    assert not _needs_period_split(step, _outcome_with_columns("order_count_change", "aov"))
+
+
+def test_quarter_growth_needs_prior_quarter() -> None:
+    results = [
+        (PlanStep(question="2025 年第四季度新客 GMV"), _outcome_with_columns("new_user_gmv"))
+    ]
+    assert _needs_prior_quarter("第四季度新客 GMV 增长质量怎么样？", [], results)
+    results_with_q3 = [
+        (
+            PlanStep(question="2025 年第三季度和第四季度新客 GMV"),
+            _outcome_with_columns("month", "gmv"),
+        )
+    ]
+    assert _needs_prior_quarter("第四季度新客 GMV 增长质量怎么样？", [], results_with_q3) is None
+
+
+def test_gmv_refund_tradeoff_needs_net_gmv() -> None:
+    results = [
+        (
+            PlanStep(question="11 月 GMV 和退款金额"),
+            _outcome_with_columns("gmv", "refund_amount"),
+        )
+    ]
+    assert _needs_net_gmv("2025 年 11 月 GMV 涨但退款率也涨，哪个影响更大？", [], results)
+    assert not _needs_net_gmv(
+        "2025 年 11 月 GMV 是多少？",
+        [],
+        results,
+    )
 
 
 def test_relative_time_without_history_bypasses_multi_agent() -> None:
@@ -379,36 +671,21 @@ async def test_auto_router_uses_multi_for_analysis(
 ) -> None:
     llm = FakeLlmClient(
         [
-            {
-                "route": "multi",
-                "steps": [
-                    {
-                        "question": "2025 年 11 月各渠道 GMV 是多少？",
-                        "purpose": "定位渠道变化",
-                    },
-                    {
-                        "question": "2025 年 11 月支付订单数是多少？",
-                        "purpose": "检查订单驱动",
-                    },
-                ],
-            },
-            INTENT_GMV,
+            {"route": "multi", "steps": STRUCTURED_STEPS},
             {"sql": CHANNEL_SQL},
-            INTENT_ORDERS,
             {"sql": GOLD_SQL},
-            {"sufficient": True, "missing": [], "followups": []},
             SYNTHESIS,
         ]
     )
-    outcome = await _auto(llm, executor, catalog, app_settings).run(
+    outcome = await _auto(llm, executor, catalog, _serial(app_settings)).run(
         QUESTION,
         _user(),
         request_id="req_auto_multi",
     )
 
     assert outcome.status == "success"
-    assert outcome.llm_calls == 7
-    assert outcome.prompt_version.endswith("+multi.9")
+    assert outcome.llm_calls == 4
+    assert outcome.prompt_version.endswith("+multi.12")
 
 
 async def test_ambiguous_questions_do_not_enter_multi_agent(
