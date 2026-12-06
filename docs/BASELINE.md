@@ -230,4 +230,6 @@ but do not eliminate, LLM nondeterminism.
 - Expanded business holdout (26 cases): **26/26** (now a regression suite, not a clean holdout) after evidence-selection
   fixes; failures and systematic-gap candidates are documented in
   [BUSINESS_HOLDOUT.md](BUSINESS_HOLDOUT.md).
-- Test suite: **237 passed, 2 skipped**.
+- Unseen holdout v2 (16 cases): **15/16**; only V2-AT-04 (missing `province`
+  dimension) fails. See [BUSINESS_HOLDOUT_V2.md](BUSINESS_HOLDOUT_V2.md).
+- Test suite: **240 passed, 2 skipped**.
