@@ -193,17 +193,22 @@ def _attribution_plan(
                     (),
                 )
             )
-        latest = periods[-1]
-        for dim in dims[:2]:
-            steps.append(
-                _step(
-                    _question(latest, entities, [dim], names, metrics),
-                    "comparison",
-                    names,
-                    latest,
-                    (dim,),
+        compare_breakdown = any(
+            token in question
+            for token in ("对比", "相比", "增加最多", "下降最多", "增长最多", "变化最多")
+        )
+        breakdown_periods = periods[:2] if compare_breakdown else [periods[-1]]
+        for period in breakdown_periods:
+            for dim in dims[:2]:
+                steps.append(
+                    _step(
+                        _question(period, entities, [dim], names, metrics),
+                        "comparison",
+                        names,
+                        period,
+                        (dim,),
+                    )
                 )
-            )
     else:
         for period in periods[:2]:
             if dims:
@@ -303,6 +308,8 @@ def _followup_plan(
     names = current or previous
     if not names:
         return None
+    if "gmv" in names and any(token in question for token in ("为什么", "下降", "增长")):
+        names = _extend(names, metrics, ("order_count", "aov"))
     dims = _dimensions(question, metrics, names) or _history_dimensions(history, metrics, names)
     dims = _supported_dims(dims, metrics, names)
     periods = _with_prior_quarter(periods, question)

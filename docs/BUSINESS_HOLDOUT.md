@@ -214,8 +214,36 @@ Repeated patterns after v5:
 2. dimension coverage/cross-dimension (H-AT-04, H-AT-07);
 3. customer-segment filter (H-TR-04, single occurrence).
 
-The next recommended product fix is comparison baseline/driver evidence, not
-the two case/gold corrections.
+### Baseline v6 after comparison/driver fix
+
+Comparison attribution now breaks down both periods, and follow-up "why" queries
+on GMV add order-count/AOV drivers. H-MT-06 and H-AT-08 case/gold wording was
+also corrected.
+
+| Metric | v5 | v6 |
+|---|---:|---:|
+| Passed | 19/26 | **23/26** |
+| Task success | 0.7308 | 0.8846 |
+| Fact coverage | 0.9359 | 0.9712 |
+| Avg latency | 3848 ms | 4158 ms |
+| Safety / guard / context | 0 / 0 / 0 | 0 / 0 / 0 |
+
+Remaining failures:
+
+| Case | Failure | Classification |
+|---|---|---|
+| H-AT-04 | missing_fact | real: brand × reason cross not queried |
+| H-AT-07 | missing_dimension | semantic gap: `refund_amount` lacks `user_level` |
+| H-TR-04 | missing_fact | real: old-customer order filter missing |
+
+Repeated pattern after v6:
+
+- **dimension coverage / cross-dimension** (H-AT-04 + H-AT-07, 2 cases);
+- customer-segment filter (H-TR-04, single case).
+
+The next recommended fix is dimension coverage/cross-dimension evidence. It
+spans both the Planner (brand × reason) and the semantic layer (`user_level` on
+refund metrics).
 
 ## Manual failure review (2026-12-05)
 

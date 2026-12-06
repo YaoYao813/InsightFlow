@@ -149,7 +149,7 @@ Changes:
   intermediate answers, keeps first/last and numeric-extreme rows for larger
   results, and caps output at 500 tokens;
 - Observer is deterministic (no LLM call), with deterministic follow-ups for
-  amount delta, period split, prior quarter, net GMV and refund trade-off scale;
+  amount delta, period split, prior quarter, net GMV, refund trade-off scale and comparison drivers;
 - planner retries once on malformed output.
 
 Targeted 8-case check:

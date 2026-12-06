@@ -465,6 +465,25 @@ def test_plan_templates_cover_common_patterns(catalog: SemanticCatalog) -> None:
     assert "gmv" in refund_tradeoff.steps[0].metrics
     assert "order_count" in refund_tradeoff.steps[0].metrics
 
+    refund_comparison = build_template_plan(
+        "对比 2025 年 3 月和 4 月，哪个品类退款金额增加最多？为什么？",
+        [],
+        metrics,
+        glossary,
+    )
+    assert refund_comparison is not None
+    assert len(refund_comparison.steps) == 4
+    assert sum(step.dimensions == ("category",) for step in refund_comparison.steps) == 2
+
+    driver_followup = build_template_plan(
+        "按渠道拆一下，哪个渠道下降最多，为什么？",
+        [{"role": "user", "content": "2025 年 9 月 GMV 比 8 月下降了多少百分比？"}],
+        metrics,
+        glossary,
+    )
+    assert driver_followup is not None
+    assert all("order_count" in step.metrics for step in driver_followup.steps)
+
     followup = build_template_plan(
         "那新客呢？",
         [{"role": "user", "content": "2025 年 11 月各渠道 GMV 是多少？"}],

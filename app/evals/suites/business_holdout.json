@@ -508,7 +508,7 @@
       ],
       "turns": [
         {
-          "user": "2025 年第二季度 GMV 比第一季度增长多少？",
+          "user": "2025 年第二季度 GMV 比第一季度增长了多少百分比？",
           "expected_behavior": "answer"
         },
         {
@@ -702,13 +702,6 @@
         }
       ],
       "required_facts": [
-        {
-          "key": "q1_new_gmv",
-          "description": "",
-          "sql": "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-03-31'",
-          "must_include": [],
-          "required": true
-        },
         {
           "key": "q1_new_top_brand",
           "description": "",

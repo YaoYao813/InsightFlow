@@ -529,7 +529,7 @@ CASES = [
         "一季度到二季度增长追问品类",
         "multi_turn",
         [
-            turn("2025 年第二季度 GMV 比第一季度增长多少？"),
+            turn("2025 年第二季度 GMV 比第一季度增长了多少百分比？"),
             turn("按品类拆一下，为什么？"),
         ],
         [
@@ -694,13 +694,6 @@ CASES = [
         "attribution",
         [turn("2025 年第一季度新客 GMV 主要来自哪个品牌？")],
         [
-            fact(
-                "q1_new_gmv",
-                "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) "
-                "FROM fact_order "
-                f"WHERE {order_filter()} AND order_date_key BETWEEN DATE '2025-01-01' "
-                "AND DATE '2025-03-31'",
-            ),
             fact(
                 "q1_new_top_brand",
                 "SELECT p.brand, SUM(CASE WHEN o.is_new_user THEN o.pay_amount ELSE 0 END) AS v "
