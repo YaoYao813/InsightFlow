@@ -443,6 +443,37 @@ def _needs_amount_delta(
     return True
 
 
+def _needs_scale_baseline(
+    question: str,
+    history: list[dict[str, Any]],
+    results: list[tuple[PlanStep, AgentOutcome]],
+) -> bool:
+    """Refund-rate investment trade-offs need GMV/order scale, not rate alone."""
+    text = f"{question} {' '.join(str(m.get('content', '')) for m in history[-6:])}"
+    if "退款" not in text:
+        return False
+    if not any(
+        token in question for token in ("值得", "继续投", "影响更大", "优先", "应该", "投入")
+    ):
+        return False
+    for _step, outcome in results:
+        if outcome.status != "success":
+            continue
+        for column in outcome.columns:
+            name = column.name.lower()
+            if "gmv" in name or "pay_amount" in name or "sales" in name:
+                return False
+    return True
+
+
+def _scale_followup(steps: list[PlanStep]) -> PlanStep:
+    base = steps[0].question.rstrip("。？? ")[:300]
+    return PlanStep(
+        question=f"{base}；同时返回 GMV 和订单数作为规模基线。",
+        purpose="补齐规模基线",
+    )
+
+
 def _needs_net_gmv(
     question: str,
     history: list[dict[str, Any]],
@@ -1058,6 +1089,9 @@ class MultiAgentRunner:
         if _needs_net_gmv(question, history, results):
             followups.append(_net_gmv_followup(steps))
             missing.append("缺少净 GMV 比较基础")
+        if _needs_scale_baseline(question, history, results):
+            followups.append(_scale_followup(steps))
+            missing.append("缺少 GMV/订单规模基线")
         for step, outcome in results:
             if outcome.status == "success" and _needs_period_split(step, outcome):
                 followups.append(_period_split_followup(step))

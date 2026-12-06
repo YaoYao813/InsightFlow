@@ -183,9 +183,39 @@ Repeated patterns across the 26 cases:
    not asked) should be corrected before the next baseline; they are not agent
    evidence failures.
 
-No prompt/template changes were made in response to v4. The next product
-decision should address the repeated scale-baseline and comparison-evidence
-patterns first.
+### Baseline v5 after trade-off scale fix
+
+Refund-rate investment trade-offs now include GMV/order-count scale both in the
+deterministic trade-off template and in the observer fallback.
+
+| Metric | v4 | v5 |
+|---|---:|---:|
+| Passed | 17/26 | **19/26** |
+| Task success | 0.6538 | 0.7308 |
+| Fact coverage | 0.9167 | 0.9359 |
+| Avg latency | 4118 ms | 3848 ms |
+| Safety / guard / context | 0 / 0 / 0 | 0 / 0 / 0 |
+
+H-TR-02 and H-TR-06 now pass. Remaining failures:
+
+| Case | Failure | Classification |
+|---|---|---|
+| H-MT-02 | weak_reasoning | real: missing order-count driver |
+| H-AT-04 | missing_fact | real: brand × reason cross not queried |
+| H-TR-04 | missing_fact | real: old-customer order filter missing |
+| H-MT-06 | missing_fact | case/gold: amount vs percentage |
+| H-AT-05 | missing_fact | real: only April category refunds queried |
+| H-AT-07 | missing_dimension | semantic gap: `refund_amount` lacks `user_level` |
+| H-AT-08 | missing_fact | case/gold: total new GMV not asked |
+
+Repeated patterns after v5:
+
+1. comparison baseline/driver evidence (H-MT-02, H-AT-05);
+2. dimension coverage/cross-dimension (H-AT-04, H-AT-07);
+3. customer-segment filter (H-TR-04, single occurrence).
+
+The next recommended product fix is comparison baseline/driver evidence, not
+the two case/gold corrections.
 
 ## Manual failure review (2026-12-05)
 

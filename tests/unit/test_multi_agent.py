@@ -15,6 +15,7 @@ from app.agents.multi import (
     _needs_net_gmv,
     _needs_period_split,
     _needs_prior_quarter,
+    _needs_scale_baseline,
     _precomputed_intent,
     _sanitize_steps,
     _select_rows,
@@ -454,6 +455,16 @@ def test_plan_templates_cover_common_patterns(catalog: SemanticCatalog) -> None:
     assert len(tradeoff.steps) == 1
     assert "净 GMV" in tradeoff.steps[0].question
 
+    refund_tradeoff = build_template_plan(
+        "2025 年 9 月私域社群退款率很高，值得继续投吗？",
+        [],
+        metrics,
+        glossary,
+    )
+    assert refund_tradeoff is not None
+    assert "gmv" in refund_tradeoff.steps[0].metrics
+    assert "order_count" in refund_tradeoff.steps[0].metrics
+
     followup = build_template_plan(
         "那新客呢？",
         [{"role": "user", "content": "2025 年 11 月各渠道 GMV 是多少？"}],
@@ -589,6 +600,21 @@ def test_comparison_without_amount_delta_is_detected() -> None:
         )
     ]
     assert not _needs_amount_delta("11 月 GMV 比 10 月增长多少？", [], results_with_delta)
+
+
+def test_refund_tradeoff_requires_scale_baseline() -> None:
+    results = [
+        (
+            PlanStep(question="私域社群退款率"),
+            _outcome_with_columns("refund_rate", "refund_amount"),
+        )
+    ]
+    assert _needs_scale_baseline("2025 年 9 月私域社群退款率很高，值得继续投吗？", [], results)
+    assert not _needs_scale_baseline(
+        "2025 年 9 月私域社群退款率很高，值得继续投吗？",
+        [],
+        [(PlanStep(question="私域社群 GMV"), _outcome_with_columns("gmv", "refund_rate"))],
+    )
 
 
 def test_driver_query_must_keep_comparison_periods() -> None:

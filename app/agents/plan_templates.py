@@ -247,6 +247,11 @@ def _tradeoff_plan(
         names = _extend(names, metrics, ("order_count",))
     if "退款" in question:
         names = _extend(names, metrics, ("refund_amount", "refund_rate"))
+    if "退款" in question and any(
+        token in question for token in ("值得", "继续投", "影响更大", "优先", "应该", "投入")
+    ):
+        # A refund-rate trade-off needs the GMV/order scale, not just the rate.
+        names = _extend(names, metrics, ("gmv", "order_count"))
     names = names[:4]
     dims = _dimensions(question, metrics, names)
     if not dims and ("渠道" in question or len(entities) >= 2):
