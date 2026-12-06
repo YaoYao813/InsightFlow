@@ -34,3 +34,4 @@ logs/
 # Production secrets / backups
 deploy/.env.prod
 deploy/backups/
+deploy/.env.vm

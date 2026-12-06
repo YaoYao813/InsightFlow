@@ -20,7 +20,7 @@ services:
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     env_file:
-      - .env.prod
+      - ${ENV_FILE:-.env.prod}
     environment:
       APP_ENV: production
       REDIS_URL: redis://redis:6379/0
@@ -97,7 +97,7 @@ services:
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     env_file:
-      - .env.prod
+      - ${ENV_FILE:-.env.prod}
     environment:
       APP_ENV: production
       DUCKDB_PATH: /app/data/warehouse.duckdb

@@ -1,0 +1,16 @@
+:80 {
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+
+    @internal_metrics path /internal/metrics
+    handle @internal_metrics {
+        respond 404
+    }
+
+    reverse_proxy api:8000
+}

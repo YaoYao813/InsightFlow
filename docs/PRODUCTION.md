@@ -80,6 +80,98 @@ docker compose -f docker-compose.prod.yml ps
 `/ready` must be `200`; it checks PostgreSQL, DuckDB, Redis, vector and LLM
 configuration.
 
+## Local VMware staging
+
+This is the fastest way to exercise the real deployment on a local VM. It uses
+a local PostgreSQL container and HTTP-only Caddy; production still uses managed
+PostgreSQL and TLS.
+
+### 1. VM
+
+- Ubuntu Server 24.04 LTS
+- 2 vCPU, 4 GB RAM, 30 GB disk (more if you want a large vector index)
+- VMware network: **Bridged** is simplest; the VM gets a LAN IP reachable from
+  the host. With NAT, forward host port 80 to the VM.
+
+### 2. Install Docker on the VM
+
+```bash
+sudo apt update
+sudo apt install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg |   sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" |   sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io   docker-buildx-plugin docker-compose-plugin
+sudo usermod -aG docker "$USER"
+newgrp docker
+```
+
+### 3. Code and config
+
+```bash
+git clone https://github.com/YaoYao813/InsightFlow.git
+cd InsightFlow/deploy
+cp .env.vm.example .env.vm
+chmod 600 .env.vm
+# set LLM_API_KEY, JWT_SECRET, ADMIN_PASSWORD
+# PIP_INDEX_URL defaults to a Tsinghua mirror in .env.vm.example
+```
+
+### 4. Start
+
+```bash
+./deploy-vm.sh
+```
+
+The script builds the image, starts local PostgreSQL + Redis, runs migrations,
+bootstraps the admin, refreshes semantic data/warehouse/RAG, then starts API and
+Caddy.
+
+### 5. Access
+
+From the host browser:
+
+```text
+http://<VM-LAN-IP>/
+```
+
+Login with `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env.vm`.
+
+Check:
+
+```bash
+curl -fsS http://<VM-LAN-IP>/health
+curl -fsS http://<VM-LAN-IP>/ready
+```
+
+If UFW is enabled:
+
+```bash
+sudo ufw allow 22/tcp
+sudo ufw allow 80/tcp
+```
+
+### 6. Backup
+
+```bash
+cd deploy
+./backup-vm.sh
+```
+
+### 7. Later move to production
+
+Replace the VM overlay with the managed-PostgreSQL/TLS path:
+
+- stop the VM stack;
+- provision managed PostgreSQL;
+- copy `.env.prod.example` to `.env.prod`;
+- set `DATABASE_URL`, `DOMAIN`, secrets and `IMAGE`;
+- run `./deploy.sh`.
+
+For data migration, restore the VM PostgreSQL dump into the managed instance
+and copy `data/` to the server before the first production start.
+
 ## Updating
 
 ```bash

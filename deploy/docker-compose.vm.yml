@@ -1,0 +1,52 @@
+# Local VMware staging overlay.
+#
+# Usage:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.vm.yml \
+#     --env-file .env.vm up -d
+#
+# This adds a local PostgreSQL container and uses the HTTP-only Caddyfile.vm.
+# Production still uses managed PostgreSQL and TLS.
+name: insightflow
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: insightflow
+      POSTGRES_PASSWORD: insightflow
+      POSTGRES_DB: insightflow
+    volumes:
+      - pgdata_vm:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U insightflow -d insightflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://insightflow:insightflow@postgres:5432/insightflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  init:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://insightflow:insightflow@postgres:5432/insightflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  caddy:
+    ports:
+      - "80:80"
+    volumes:
+      - ./Caddyfile.vm:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata_vm:
