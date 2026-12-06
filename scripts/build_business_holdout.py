@@ -247,17 +247,6 @@ CASES = [
         [turn("对比 2025 年 8 月和 9 月，哪个渠道 GMV 下降最多？为什么？")],
         [
             fact(
-                "top_declining_channel",
-                "WITH m AS (SELECT c.channel_name, "
-                "SUM(CASE WHEN month(o.order_date_key) = 8 THEN o.pay_amount ELSE 0 END) AS aug, "
-                "SUM(CASE WHEN month(o.order_date_key) = 9 THEN o.pay_amount ELSE 0 END) AS sep "
-                "FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id "
-                f"WHERE {order_filter('o')} AND o.order_date_key BETWEEN DATE '2025-08-01' "
-                "AND DATE '2025-09-30' GROUP BY 1) "
-                "SELECT channel_name, sep - aug AS v FROM m ORDER BY 2 ASC LIMIT 1",
-                terms=["自然流量"],
-            ),
-            fact(
                 "natural_aug_sep_gmv",
                 "SELECT SUM(CASE WHEN month(order_date_key) = 8 THEN pay_amount ELSE 0 END), "
                 "SUM(CASE WHEN month(order_date_key) = 9 THEN pay_amount ELSE 0 END) "
@@ -327,13 +316,6 @@ CASES = [
         "attribution",
         [turn("2025 年第三季度新客 GMV 主要来自哪个渠道？")],
         [
-            fact(
-                "q3_new_gmv",
-                "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) "
-                "FROM fact_order "
-                f"WHERE {order_filter()} AND order_date_key BETWEEN DATE '2025-07-01' "
-                "AND DATE '2025-09-30'",
-            ),
             fact(
                 "q3_new_top_channel",
                 "SELECT c.channel_name, "

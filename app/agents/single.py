@@ -272,14 +272,15 @@ def _result_answer(
                 if index < len(row)
             )
         ]
-        if len(numeric_indexes) == 1 and intent.intent in {"metric_query", "detail"}:
-            index = numeric_indexes[0]
-            name = columns[index]
-            normalized = name.lower()
-            if not any(
-                token in normalized
-                for token in ("rate", "ratio", "pct", "percent", "率", "占比", "aov", "price")
-            ):
+        if intent.intent != "ranking":
+            for index in numeric_indexes:
+                name = columns[index]
+                normalized = name.lower()
+                if any(
+                    token in normalized
+                    for token in ("rate", "ratio", "pct", "percent", "率", "占比", "aov", "price")
+                ):
+                    continue
                 total = sum(float(row[index]) for row in rows)
                 lines.append(f"{name} 合计：{_format_cell(total, name)}")
 

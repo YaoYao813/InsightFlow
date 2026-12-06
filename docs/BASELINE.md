@@ -232,4 +232,23 @@ but do not eliminate, LLM nondeterminism.
   [BUSINESS_HOLDOUT.md](BUSINESS_HOLDOUT.md).
 - Unseen holdout v2 (16 cases): **15/16**; only V2-AT-04 (missing `province`
   dimension) fails. See [BUSINESS_HOLDOUT_V2.md](BUSINESS_HOLDOUT_V2.md).
+## Release gate (2026-12-06)
+
+| Suite | Result | Avg | P95 |
+|---|---:|---:|---:|
+| business tuning | **24/24** | 4122 ms | — |
+| business_holdout (26) | **26/26** | 4252 ms | — |
+| business_holdout_v2 (16, unseen) | **15/16** | 4294 ms | — |
+| full (80) | **80/80** | 1442 ms | 1908 ms |
+| holdout (30) | **30/30** | 1201 ms | 1931 ms |
+| hard (20) | **20/20** | 1527 ms | 2349 ms |
+| multi-agent security tests | **4/4** | — | — |
+
+The only unseen-holdout failure is V2-AT-04: refund metrics lack `province`,
+so the top-province refund question cannot be answered. It is kept as a
+generalization signal, not patched from a single occurrence.
+
+Chroma was rebuilt from scratch after an HNSW index-load failure:
+69 documents and 421 vectors were ingested; hybrid retrieval was verified.
+
 - Test suite: **240 passed, 2 skipped**.

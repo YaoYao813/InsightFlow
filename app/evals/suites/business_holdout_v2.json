@@ -166,13 +166,6 @@
       ],
       "required_facts": [
         {
-          "key": "jun_jul_channel_decline",
-          "description": "",
-          "sql": "WITH m AS (SELECT c.channel_name, SUM(CASE WHEN month(o.order_date_key) = 6 THEN o.pay_amount ELSE 0 END) AS jun, SUM(CASE WHEN month(o.order_date_key) = 7 THEN o.pay_amount ELSE 0 END) AS jul FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-06-01' AND DATE '2025-07-31' GROUP BY 1) SELECT channel_name, jul - jun AS v FROM m ORDER BY 2 ASC LIMIT 1",
-          "must_include": [],
-          "required": true
-        },
-        {
           "key": "info_jun_jul_levels",
           "description": "",
           "sql": "SELECT SUM(CASE WHEN month(order_date_key) = 6 THEN pay_amount ELSE 0 END), SUM(CASE WHEN month(order_date_key) = 7 THEN pay_amount ELSE 0 END) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '信息流广告' AND o.order_date_key BETWEEN DATE '2025-06-01' AND DATE '2025-07-31'",

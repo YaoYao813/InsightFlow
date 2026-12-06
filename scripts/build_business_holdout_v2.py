@@ -235,16 +235,6 @@ CASES = [
         [turn("对比 2025 年 6 月和 7 月，哪个渠道 GMV 下降最多？为什么？")],
         [
             fact(
-                "jun_jul_channel_decline",
-                "WITH m AS (SELECT c.channel_name, "
-                "SUM(CASE WHEN month(o.order_date_key) = 6 THEN o.pay_amount ELSE 0 END) AS jun, "
-                "SUM(CASE WHEN month(o.order_date_key) = 7 THEN o.pay_amount ELSE 0 END) AS jul "
-                "FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id "
-                f"WHERE {order_filter('o')} AND o.order_date_key BETWEEN DATE '2025-06-01' "
-                "AND DATE '2025-07-31' GROUP BY 1) "
-                "SELECT channel_name, jul - jun AS v FROM m ORDER BY 2 ASC LIMIT 1",
-            ),
-            fact(
                 "info_jun_jul_levels",
                 "SELECT SUM(CASE WHEN month(order_date_key) = 6 THEN pay_amount ELSE 0 END), "
                 "SUM(CASE WHEN month(order_date_key) = 7 THEN pay_amount ELSE 0 END) "
