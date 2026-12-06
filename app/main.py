@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,7 +16,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agents.factory import build_agent_runner
-from app.api.routes import audit, auth, chat, health, memories, metrics
+from app.api.routes import audit, auth, chat, health, internal, memories, metrics
+from app.core import metrics as runtime_metrics
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.logging import (
@@ -176,6 +178,30 @@ def create_app(
             ),
         )
 
+    @app.middleware("http")
+    async def runtime_metrics_middleware(request: Request, call_next):
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            runtime_metrics.HTTP_REQUESTS.labels(
+                method=request.method, route="unmatched", status="500"
+            ).inc()
+            runtime_metrics.HTTP_LATENCY.labels(method=request.method, route="unmatched").observe(
+                time.perf_counter() - started
+            )
+            raise
+        route = request.scope.get("route")
+        path = getattr(route, "path", None) or request.url.path
+        if path != "/internal/metrics":
+            runtime_metrics.HTTP_REQUESTS.labels(
+                method=request.method, route=path, status=str(response.status_code)
+            ).inc()
+            runtime_metrics.HTTP_LATENCY.labels(method=request.method, route=path).observe(
+                time.perf_counter() - started
+            )
+        return response
+
     @app.exception_handler(Exception)
     async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
         logger.exception("unhandled error", extra={"extra_fields": {"error": str(exc)}})
@@ -185,6 +211,7 @@ def create_app(
         )
 
     app.include_router(health.router)
+    app.include_router(internal.router)
     app.include_router(auth.router)
     app.include_router(metrics.router)
     app.include_router(audit.router)

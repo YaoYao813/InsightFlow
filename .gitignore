@@ -30,3 +30,7 @@ logs/
 .idea/
 .vscode/
 .DS_Store
+
+# Production secrets / backups
+deploy/.env.prod
+deploy/backups/

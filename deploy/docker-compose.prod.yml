@@ -1,0 +1,122 @@
+# Single-VM production baseline.
+#
+# - one API replica (local Chroma / DuckDB volume require this)
+# - managed PostgreSQL is external (DATABASE_URL)
+# - Redis runs locally with AOF persistence
+# - Caddy terminates TLS and exposes only 80/443
+#
+# Usage:
+#   cp .env.prod.example .env.prod
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm init
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+name: insightflow
+
+services:
+  api:
+    image: ${IMAGE:-insightflow:prod}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    env_file:
+      - .env.prod
+    environment:
+      APP_ENV: production
+      REDIS_URL: redis://redis:6379/0
+      DUCKDB_PATH: /app/data/warehouse.duckdb
+      SEMANTIC_DIR: /app/app/semantic
+      CHROMA_PATH: /app/data/chroma
+      EMBEDDING_CACHE_PATH: /app/data/fastembed_cache
+      VECTOR_BACKEND: chroma
+      EMBEDDING_BACKEND: fastembed
+    volumes:
+      - ../data:/app/data
+    expose:
+      - "8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready').read()",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    command: >
+      uvicorn app.main:app --host 0.0.0.0 --port 8000
+      --proxy-headers --forwarded-allow-ips='*'
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env.prod}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # One-shot migration/bootstrap/data job:
+  # docker compose ... run --rm init
+  init:
+    profiles: ["init"]
+    image: ${IMAGE:-insightflow:prod}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    env_file:
+      - .env.prod
+    environment:
+      APP_ENV: production
+      DUCKDB_PATH: /app/data/warehouse.duckdb
+      SEMANTIC_DIR: /app/app/semantic
+      CHROMA_PATH: /app/data/chroma
+      EMBEDDING_CACHE_PATH: /app/data/fastembed_cache
+      VECTOR_BACKEND: chroma
+      EMBEDDING_BACKEND: fastembed
+    volumes:
+      - ../data:/app/data
+    command: >
+      sh -c "alembic upgrade head &&
+             python -m app.db.bootstrap_admin &&
+             python -m app.semantic.loader --validate --sync &&
+             python -m app.db.security_check &&
+             python -m app.data.build_warehouse &&
+             python -m app.rag.ingest"
+
+volumes:
+  redisdata:
+  caddy_data:
+  caddy_config:

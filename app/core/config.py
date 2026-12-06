@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -90,6 +90,15 @@ class Settings(BaseSettings):
     @classmethod
     def _resolve_project_path(cls, value: Path) -> Path:
         return value if value.is_absolute() else (PROJECT_ROOT / value).resolve()
+
+    @model_validator(mode="after")
+    def _production_security(self) -> Settings:
+        if self.app_env == "production":
+            if len(self.jwt_secret) < 32 or self.jwt_secret == "change-me":
+                raise ValueError("production requires a strong JWT_SECRET (>=32 chars)")
+            if not self.llm_api_key:
+                raise ValueError("production requires LLM_API_KEY")
+        return self
 
     @property
     def is_sqlite(self) -> bool:

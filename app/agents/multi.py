@@ -39,6 +39,7 @@ from app.context.multi_prompts import (
 from app.core.auth import UserContext
 from app.core.errors import AppError
 from app.core.logging import get_logger
+from app.core.metrics import record_subqueries
 from app.core.schemas import BaseSchema
 from app.llm.models import LlmClient, LlmResponse, parse_json_object
 from app.memory.models import MemorySnippet
@@ -945,6 +946,7 @@ class MultiAgentRunner:
                 emit=emitter,
             )
 
+        record_subqueries(len(results))
         await self._status(emitter, "synthesizing", "正在综合证据并生成结论")
         synthesis_started = time.perf_counter()
         synthesis_response = await self._synthesize(

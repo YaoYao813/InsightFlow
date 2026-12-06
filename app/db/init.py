@@ -85,6 +85,7 @@ async def seed(
     session: AsyncSession,
     *,
     demo_password: str | None = None,
+    include_demo_users: bool = True,
 ) -> SeedResult:
     """Idempotently seed roles, demo users and the local DuckDB data source.
 
@@ -122,6 +123,8 @@ async def seed(
 
     user_by_name: dict[str, AppUser] = {}
     for username, display_name, role_names in SEED_USERS:
+        if not include_demo_users and username != "admin":
+            continue
         user = (
             await session.execute(select(AppUser).where(AppUser.username == username))
         ).scalar_one_or_none()
@@ -167,9 +170,10 @@ async def seed(
     )
     created["column_masks"] = await _seed_operations_masks(session, role_by_name["operations"])
     created["role_data_sources"] = await _seed_role_data_sources(session, role_by_name, source.id)
-    created["memory_items"] = await _seed_demo_memories(
-        session, user_by_name["admin"], user_by_name["alice"]
-    )
+    if include_demo_users:
+        created["memory_items"] = await _seed_demo_memories(
+            session, user_by_name["admin"], user_by_name["alice"]
+        )
 
     await session.commit()
     return result
@@ -358,13 +362,18 @@ async def init(
     seed_only: bool = False,
     *,
     demo_password: str | None = None,
+    include_demo_users: bool = True,
 ) -> SeedResult:
     """Create tables (unless seed_only) and seed built-in data."""
     if not seed_only:
         await create_tables()
     factory = get_sessionmaker()
     async with factory() as session:
-        result = await seed(session, demo_password=demo_password)
+        result = await seed(
+            session,
+            demo_password=demo_password,
+            include_demo_users=include_demo_users,
+        )
     logger.info("metadata initialized", extra={"extra_fields": result.counts})
     return result
 

@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.agents.models import AgentErrorInfo, AgentEvent, AgentOutcome
 from app.api.deps import ChatUser, SessionDep, current_request_id
+from app.core import metrics as runtime_metrics
 from app.core.errors import (
     AppValidationError,
     NotFoundError,
@@ -183,6 +184,7 @@ async def chat(
         finally:
             if outcome is not None:
                 holder["outcome"] = outcome
+                runtime_metrics.record_agent_outcome(outcome)
                 try:
                     await _persist_outcome(
                         conversation_repo=conversation_repo,

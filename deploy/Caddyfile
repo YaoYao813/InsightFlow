@@ -1,0 +1,19 @@
+{$DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+
+    # Metrics are scraped from the private Docker network (api:8000), not the
+    # public hostname.
+    @internal_metrics path /internal/metrics
+    handle @internal_metrics {
+        respond 404
+    }
+
+    reverse_proxy api:8000
+}

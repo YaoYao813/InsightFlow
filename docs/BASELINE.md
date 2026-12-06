@@ -251,4 +251,17 @@ generalization signal, not patched from a single occurrence.
 Chroma was rebuilt from scratch after an HNSW index-load failure:
 69 documents and 421 vectors were ingested; hybrid retrieval was verified.
 
-- Test suite: **240 passed, 2 skipped**.
+## Production baseline (single VM)
+
+- `deploy/docker-compose.prod.yml`: one API replica, local Redis, Caddy TLS,
+  managed PostgreSQL, persistent `data/` volume.
+- `deploy/.env.prod.example`, `deploy/deploy.sh`, `deploy/refresh-data.sh`,
+  `deploy/backup.sh`, `deploy/Caddyfile`.
+- `python -m app.db.bootstrap_admin` creates/rotates an admin without demo users.
+- Production config rejects default JWT secret and missing LLM key.
+- `/internal/metrics` exposes HTTP + agent metrics; `/health` and `/ready` are
+  already available.
+- CI builds the Docker image; `release.yml` publishes GHCR images on tags.
+- See [PRODUCTION.md](PRODUCTION.md).
+
+- Test suite: **245 passed, 2 skipped**.
