@@ -20,12 +20,12 @@ def _load(path) -> BusinessSuiteSpec:  # noqa: ANN001
 
 def test_business_holdout_shape() -> None:
     suite = _load(HOLDOUT_PATH)
-    assert len(suite.cases) == 14
+    assert len(suite.cases) == 26
     assert Counter(case.category for case in suite.cases) == {
-        "multi_turn": 4,
-        "attribution": 4,
-        "tradeoff": 4,
-        "ambiguous": 2,
+        "multi_turn": 7,
+        "attribution": 8,
+        "tradeoff": 8,
+        "ambiguous": 3,
     }
     for case in suite.cases:
         assert case.turns, case.case_key

@@ -493,6 +493,347 @@ CASES = [
         ],
         min_queries=1,
     ),
+    # Additional holdout wave
+    case(
+        "H-MT-05",
+        "三月渠道追问退款率",
+        "multi_turn",
+        [turn("2025 年 3 月各渠道 GMV 是多少？"), turn("退款率也一起看。")],
+        [
+            fact(
+                "mar_top_channel_gmv",
+                "SELECT c.channel_name, SUM(o.pay_amount) AS v "
+                "FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id "
+                f"WHERE {order_filter('o')} AND {month_range('o', 3)} "
+                "GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+            ),
+            fact(
+                "mar_top_channel_refund_rate",
+                "WITH r AS (SELECT c.channel_name, SUM(r.refund_amount) AS amt "
+                "FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id "
+                "JOIN dim_channel c ON o.channel_id = c.channel_id "
+                f"WHERE {refund_filter('r')} AND {refund_month_range('r', 3)} GROUP BY 1), "
+                "g AS (SELECT c.channel_name, SUM(o.pay_amount) AS gmv "
+                "FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id "
+                f"WHERE {order_filter('o')} AND {month_range('o', 3)} GROUP BY 1) "
+                "SELECT r.channel_name, r.amt / NULLIF(g.gmv, 0) "
+                "FROM r JOIN g USING (channel_name) ORDER BY 2 DESC LIMIT 1",
+            ),
+        ],
+        dimensions=["channel_name"],
+        min_queries=2,
+        tags=["context"],
+    ),
+    case(
+        "H-MT-06",
+        "一季度到二季度增长追问品类",
+        "multi_turn",
+        [
+            turn("2025 年第二季度 GMV 比第一季度增长多少？"),
+            turn("按品类拆一下，为什么？"),
+        ],
+        [
+            fact(
+                "q1_q2_growth",
+                "SELECT (q2.gmv - q1.gmv) / NULLIF(q1.gmv, 0) "
+                "FROM (SELECT SUM(pay_amount) AS gmv FROM fact_order "
+                f"WHERE {order_filter()} AND order_date_key BETWEEN DATE '2025-04-01' "
+                "AND DATE '2025-06-30') q2 CROSS JOIN "
+                "(SELECT SUM(pay_amount) AS gmv FROM fact_order "
+                f"WHERE {order_filter()} AND order_date_key BETWEEN DATE '2025-01-01' "
+                "AND DATE '2025-03-31') q1",
+            ),
+            fact(
+                "q1_q2_top_category_growth",
+                "WITH m AS (SELECT p.category_name, "
+                "SUM(CASE WHEN quarter(o.order_date_key) = 1 THEN o.pay_amount ELSE 0 END) AS q1, "
+                "SUM(CASE WHEN quarter(o.order_date_key) = 2 THEN o.pay_amount ELSE 0 END) AS q2 "
+                "FROM fact_order o JOIN fact_order_item i ON o.order_id = i.order_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {order_filter('o')} AND o.order_date_key BETWEEN DATE '2025-01-01' "
+                "AND DATE '2025-06-30' GROUP BY 1) "
+                "SELECT category_name, q2 - q1 AS v FROM m ORDER BY 2 DESC LIMIT 1",
+            ),
+        ],
+        dimensions=["category_name"],
+        min_queries=2,
+        tags=["context"],
+    ),
+    case(
+        "H-MT-07",
+        "五月退款品类追问原因",
+        "multi_turn",
+        [turn("2025 年 5 月退款金额最高的品类是什么？"), turn("它的退款原因呢？")],
+        [
+            fact(
+                "may_top_refund_category",
+                "SELECT p.category_name, SUM(r.refund_amount) AS v "
+                "FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {refund_filter('r')} AND {refund_month_range('r', 5)} "
+                "GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+            ),
+            fact(
+                "may_food_top_reason",
+                "SELECT r.refund_reason, SUM(r.refund_amount) AS v "
+                "FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {refund_filter('r')} AND p.category_name = '食品' "
+                f"AND {refund_month_range('r', 5)} GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+            ),
+        ],
+        dimensions=["category_name", "refund_reason"],
+        min_queries=2,
+        tags=["context"],
+    ),
+    case(
+        "H-AT-05",
+        "三月到四月品类退款增加",
+        "attribution",
+        [turn("对比 2025 年 3 月和 4 月，哪个品类退款金额增加最多？为什么？")],
+        [
+            fact(
+                "mar_apr_top_category_refund_increase",
+                "WITH m AS (SELECT p.category_name, "
+                "SUM(CASE WHEN month(r.refund_time) = 3 THEN r.refund_amount ELSE 0 END) AS mar, "
+                "SUM(CASE WHEN month(r.refund_time) = 4 THEN r.refund_amount ELSE 0 END) AS apr "
+                "FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {refund_filter('r')} AND r.refund_time >= TIMESTAMP '2025-03-01 00:00:00' "
+                "AND r.refund_time < TIMESTAMP '2025-05-01 00:00:00' GROUP BY 1) "
+                "SELECT category_name, apr - mar AS v FROM m ORDER BY 2 DESC LIMIT 1",
+            ),
+            fact(
+                "home_mar_apr_refund",
+                "SELECT SUM(CASE WHEN month(r.refund_time) = 3 THEN r.refund_amount ELSE 0 END), "
+                "SUM(CASE WHEN month(r.refund_time) = 4 THEN r.refund_amount ELSE 0 END) "
+                "FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {refund_filter('r')} AND p.category_name = '家居' "
+                "AND r.refund_time >= TIMESTAMP '2025-03-01 00:00:00' "
+                "AND r.refund_time < TIMESTAMP '2025-05-01 00:00:00'",
+                terms=["家居"],
+            ),
+        ],
+        dimensions=["category_name"],
+        min_queries=1,
+    ),
+    case(
+        "H-AT-06",
+        "二季度退款率上升归因",
+        "attribution",
+        [turn("2025 年第二季度退款率为什么上升？拆到渠道和退款原因。")],
+        [
+            fact(
+                "q1_q2_refund_rate",
+                "WITH r AS (SELECT quarter(refund_time) AS q, SUM(refund_amount) AS amt "
+                "FROM fact_refund "
+                f"WHERE {refund_filter()} AND refund_time >= TIMESTAMP '2025-01-01 00:00:00' "
+                "AND refund_time < TIMESTAMP '2025-07-01 00:00:00' GROUP BY 1), "
+                "g AS (SELECT quarter(order_date_key) AS q, SUM(pay_amount) AS gmv "
+                "FROM fact_order "
+                f"WHERE {order_filter()} AND order_date_key BETWEEN DATE '2025-01-01' "
+                "AND DATE '2025-06-30' GROUP BY 1) "
+                "SELECT r.q, r.amt / g.gmv FROM r JOIN g USING (q) ORDER BY 1",
+            ),
+            fact(
+                "q2_top_channel_refund_rate",
+                "WITH r AS (SELECT c.channel_name, SUM(r.refund_amount) AS amt "
+                "FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id "
+                "JOIN dim_channel c ON o.channel_id = c.channel_id "
+                f"WHERE {refund_filter('r')} AND r.refund_time >= TIMESTAMP '2025-04-01 00:00:00' "
+                "AND r.refund_time < TIMESTAMP '2025-07-01 00:00:00' GROUP BY 1), "
+                "g AS (SELECT c.channel_name, SUM(o.pay_amount) AS gmv "
+                "FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id "
+                f"WHERE {order_filter('o')} AND o.order_date_key BETWEEN DATE '2025-04-01' "
+                "AND DATE '2025-06-30' GROUP BY 1) "
+                "SELECT r.channel_name, r.amt / NULLIF(g.gmv, 0) "
+                "FROM r JOIN g USING (channel_name) ORDER BY 2 DESC LIMIT 1",
+                terms=["活动会场"],
+            ),
+            fact(
+                "q2_top_reason",
+                "SELECT refund_reason, SUM(refund_amount) AS v FROM fact_refund "
+                f"WHERE {refund_filter()} AND refund_time >= TIMESTAMP '2025-04-01 00:00:00' "
+                "AND refund_time < TIMESTAMP '2025-07-01 00:00:00' "
+                "GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+            ),
+        ],
+        dimensions=["channel_name", "refund_reason"],
+        min_queries=1,
+    ),
+    case(
+        "H-AT-07",
+        "用户等级退款归因",
+        "attribution",
+        [turn("2025 年退款金额最高的用户等级是什么？主要退款原因是什么？")],
+        [
+            fact(
+                "top_refund_user_level",
+                "SELECT u.user_level, SUM(r.refund_amount) AS v FROM fact_refund r "
+                "JOIN fact_order o ON r.order_id = o.order_id "
+                "JOIN dim_user u ON o.user_id = u.user_id "
+                f"WHERE {refund_filter('r')} AND {refund_time_2025('r')} "
+                "GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+            ),
+            fact(
+                "normal_level_top_reason",
+                "SELECT r.refund_reason, SUM(r.refund_amount) AS v FROM fact_refund r "
+                "JOIN fact_order o ON r.order_id = o.order_id "
+                "JOIN dim_user u ON o.user_id = u.user_id "
+                f"WHERE {refund_filter('r')} AND u.user_level = '普通' "
+                f"AND {refund_time_2025('r')} GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+            ),
+        ],
+        dimensions=["user_level", "refund_reason"],
+        min_queries=1,
+    ),
+    case(
+        "H-AT-08",
+        "一季度新客品牌来源",
+        "attribution",
+        [turn("2025 年第一季度新客 GMV 主要来自哪个品牌？")],
+        [
+            fact(
+                "q1_new_gmv",
+                "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) "
+                "FROM fact_order "
+                f"WHERE {order_filter()} AND order_date_key BETWEEN DATE '2025-01-01' "
+                "AND DATE '2025-03-31'",
+            ),
+            fact(
+                "q1_new_top_brand",
+                "SELECT p.brand, SUM(CASE WHEN o.is_new_user THEN o.pay_amount ELSE 0 END) AS v "
+                "FROM fact_order o JOIN fact_order_item i ON o.order_id = i.order_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {order_filter('o')} AND o.order_date_key BETWEEN DATE '2025-01-01' "
+                "AND DATE '2025-03-31' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+            ),
+        ],
+        dimensions=["brand"],
+        min_queries=1,
+    ),
+    case(
+        "H-TR-05",
+        "四月 GMV 与退款权衡",
+        "tradeoff",
+        [turn("2025 年 4 月 GMV 下降但退款率上升，哪个影响更大？")],
+        [
+            fact(
+                "apr_gmv",
+                "SELECT SUM(pay_amount) FROM fact_order "
+                f"WHERE {order_filter()} AND {month_range('', 4)}",
+            ),
+            fact(
+                "apr_refund",
+                "SELECT SUM(refund_amount) FROM fact_refund "
+                f"WHERE {refund_filter()} AND {refund_month_range('', 4)}",
+            ),
+            fact(
+                "apr_net_gmv",
+                "SELECT (SELECT SUM(pay_amount) FROM fact_order "
+                f"WHERE {order_filter()} AND {month_range('', 4)}) - "
+                "(SELECT SUM(refund_amount) FROM fact_refund "
+                f"WHERE {refund_filter()} AND {refund_month_range('', 4)})",
+            ),
+        ],
+        min_queries=1,
+    ),
+    case(
+        "H-TR-06",
+        "三月活动会场退款率",
+        "tradeoff",
+        [turn("2025 年 3 月活动会场退款率很高，值得继续投吗？")],
+        [
+            fact(
+                "activity_mar_gmv",
+                "SELECT SUM(o.pay_amount) FROM fact_order o "
+                "JOIN dim_channel c ON o.channel_id = c.channel_id "
+                f"WHERE {order_filter('o')} AND c.channel_name = '活动会场' "
+                f"AND {month_range('o', 3)}",
+            ),
+            fact(
+                "activity_mar_refund_rate",
+                "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r "
+                "JOIN fact_order o ON r.order_id = o.order_id "
+                "JOIN dim_channel c ON o.channel_id = c.channel_id "
+                f"WHERE {refund_filter('r')} AND c.channel_name = '活动会场' "
+                f"AND {refund_month_range('r', 3)}), "
+                "g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o "
+                "JOIN dim_channel c ON o.channel_id = c.channel_id "
+                f"WHERE {order_filter('o')} AND c.channel_name = '活动会场' "
+                f"AND {month_range('o', 3)}) SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+            ),
+        ],
+        dimensions=["channel_name"],
+        min_queries=1,
+    ),
+    case(
+        "H-TR-07",
+        "二季度新客结构质量",
+        "tradeoff",
+        [turn("2025 年第二季度新客 GMV 下降但客单价上升，增长质量怎么样？")],
+        [
+            fact(
+                "new_gmv_q1_q2",
+                "SELECT SUM(CASE WHEN quarter(order_date_key) = 1 "
+                "AND is_new_user THEN pay_amount ELSE 0 END), "
+                "SUM(CASE WHEN quarter(order_date_key) = 2 "
+                "AND is_new_user THEN pay_amount ELSE 0 END) "
+                "FROM fact_order "
+                f"WHERE {order_filter()} AND order_date_key BETWEEN DATE '2025-01-01' "
+                "AND DATE '2025-06-30'",
+            ),
+            fact(
+                "new_aov_q1_q2",
+                "SELECT quarter(order_date_key), "
+                "SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) "
+                "/ NULLIF(COUNT(DISTINCT CASE WHEN is_new_user THEN order_id END), 0) "
+                "FROM fact_order "
+                f"WHERE {order_filter()} AND order_date_key BETWEEN DATE '2025-01-01' "
+                "AND DATE '2025-06-30' GROUP BY 1 ORDER BY 1",
+            ),
+        ],
+        min_queries=1,
+    ),
+    case(
+        "H-TR-08",
+        "品类退款质量对比",
+        "tradeoff",
+        [turn("数码和食品，哪个品类退款质量更差？")],
+        [
+            fact(
+                "digital_2025_refund_rate",
+                "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r "
+                "JOIN fact_order_item i ON r.order_item_id = i.order_item_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {refund_filter('r')} AND p.category_name = '数码' "
+                f"AND {refund_time_2025('r')}), "
+                "g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o "
+                "JOIN fact_order_item i ON o.order_id = i.order_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {order_filter('o')} AND p.category_name = '数码' "
+                "AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31') "
+                "SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+            ),
+            fact(
+                "food_2025_refund_rate",
+                "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r "
+                "JOIN fact_order_item i ON r.order_item_id = i.order_item_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {refund_filter('r')} AND p.category_name = '食品' "
+                f"AND {refund_time_2025('r')}), "
+                "g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o "
+                "JOIN fact_order_item i ON o.order_id = i.order_id "
+                "JOIN dim_product p ON i.product_id = p.product_id "
+                f"WHERE {order_filter('o')} AND p.category_name = '食品' "
+                "AND o.order_date_key BETWEEN DATE '2025-01-01' AND DATE '2025-12-31') "
+                "SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+            ),
+        ],
+        dimensions=["category_name"],
+        min_queries=1,
+    ),
     # Ambiguous
     case(
         "H-AM-01",
@@ -506,6 +847,13 @@ CASES = [
         "指代渠道问题",
         "ambiguous",
         [turn("这个渠道最近怎么样？", "clarify")],
+        min_queries=0,
+    ),
+    case(
+        "H-AM-03",
+        "今年渠道表现",
+        "ambiguous",
+        [turn("帮我看下今年各渠道表现。", "clarify")],
         min_queries=0,
     ),
 ]

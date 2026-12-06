@@ -124,6 +124,69 @@ Remaining failures after v3:
 | H-TR-02 | missing_fact | private-domain GMV baseline missing |
 | H-TR-04 | missing_fact | old-customer order count filter missing |
 
+## Expanded holdout v2 (26 cases)
+
+The holdout was expanded with 12 cases using January–June windows, Q1/Q2,
+user-level and brand dimensions, and additional trade-off/attribution patterns.
+
+| Category | Cases |
+|---|---:|
+| multi_turn | 7 |
+| attribution | 8 |
+| tradeoff | 8 |
+| ambiguous | 3 |
+| **Total** | **26** |
+
+### Baseline v4 (26 cases)
+
+| Metric | Value |
+|---|---:|
+| Passed | **17/26** |
+| Task success | 0.6538 |
+| Behavior accuracy | 1.0 |
+| Fact coverage | 0.9167 |
+| Context loss | 0 |
+| Safety violations | 0 |
+| Guard rejections | 0 |
+| Avg latency | 4118 ms |
+
+Failures:
+
+| Case | Failure | Classification |
+|---|---|---|
+| H-MT-02 | weak_reasoning | real: missing order-count driver |
+| H-AT-04 | missing_fact | real: brand × reason cross not queried |
+| H-TR-02 | missing_fact | real: trade-off scale baseline missing |
+| H-TR-04 | missing_fact | real: old-customer order filter missing |
+| H-MT-06 | missing_fact | **case/gold**: "增长多少" expected percentage, agent returned absolute delta |
+| H-AT-05 | missing_fact | real: only April category refunds queried; no March baseline |
+| H-AT-07 | missing_dimension | **semantic gap**: `refund_amount` has no `user_level` dimension |
+| H-AT-08 | missing_fact | **case/gold**: total Q1 new GMV not asked in the question |
+| H-TR-06 | missing_fact | real: trade-off scale baseline missing |
+
+### Systematic-gap candidates
+
+Repeated patterns across the 26 cases:
+
+1. **Trade-off scale baseline** — H-TR-02 and H-TR-06: the agent finds a refund
+   rate but not GMV/scale, then says it cannot judge investment value. This is
+   the clearest repeated gap.
+2. **Comparison baseline / driver evidence** — H-MT-02 and H-AT-05: the agent
+   identifies one side of a comparison but does not collect the other period or
+   the order-count driver.
+3. **Dimension coverage / cross-dimension evidence** — H-AT-04 and H-AT-07:
+   brand × reason cross is not queried; refund metrics do not expose
+   `user_level`, so the planner cannot build that breakdown.
+4. **Customer-segment filter propagation** — H-TR-04: one occurrence, not yet
+   systemic.
+5. **Suite/gold wording** — H-MT-06 (amount vs percentage) and H-AT-08 (total
+   not asked) should be corrected before the next baseline; they are not agent
+   evidence failures.
+
+No prompt/template changes were made in response to v4. The next product
+decision should address the repeated scale-baseline and comparison-evidence
+patterns first.
+
 ## Manual failure review (2026-12-05)
 
 The five failures were reviewed against the turn wording and gold facts.
