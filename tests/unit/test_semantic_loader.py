@@ -31,6 +31,7 @@ def test_metric_dimensions_resolve_to_columns() -> None:
     assert resolved["channel"] == "dim_channel.channel_name"
     assert resolved["category"] == "dim_product.category_name"
     assert resolved["date"] == "dim_date.date_key"
+    assert "user_level" in bundle.metrics["refund_amount"].dimensions
 
 
 def test_metric_contract_fields_are_present() -> None:

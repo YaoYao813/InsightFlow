@@ -241,9 +241,34 @@ Repeated pattern after v6:
 - **dimension coverage / cross-dimension** (H-AT-04 + H-AT-07, 2 cases);
 - customer-segment filter (H-TR-04, single case).
 
-The next recommended fix is dimension coverage/cross-dimension evidence. It
-spans both the Planner (brand × reason) and the semantic layer (`user_level` on
-refund metrics).
+### Baseline v7 after dimension-coverage fix
+
+Added `user_level` to refund metrics and a deterministic observer follow-up that
+queries the top brand/category/user-level's refund reasons.
+
+| Metric | v6 | v7 |
+|---|---:|---:|
+| Passed | 23/26 | **25/26** |
+| Fact coverage | 0.9712 | 0.9904 |
+| Avg latency | 4158 ms | 3823 ms |
+
+H-AT-04 and H-AT-07 pass. Only H-TR-04 (old-customer order filter) remained.
+
+### Baseline v8 after segmented order metrics
+
+Added `new_user_order_count` and `old_user_order_count` semantic metrics and
+switched old/new-customer trade-off plans to them.
+
+| Metric | v7 | v8 |
+|---|---:|---:|
+| Passed | 25/26 | **26/26** |
+| Fact coverage | 0.9904 | **1.0000** |
+| Avg latency | 3823 ms | 3768 ms |
+| Safety / guard / context | 0 / 0 / 0 | 0 / 0 / 0 |
+
+**Important:** this suite has now been used to drive fixes. It is a regression
+suite, not a clean holdout. A future generalization claim needs a new unseen
+holdout; do not report 26/26 as clean generalization evidence.
 
 ## Manual failure review (2026-12-05)
 

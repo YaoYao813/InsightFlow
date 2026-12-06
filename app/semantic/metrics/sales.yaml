@@ -94,3 +94,27 @@ metrics:
     access_roles: [admin, finance, operations, analyst]
     status: approved
     version: 1
+
+  new_user_order_count:
+    display_name: 新客订单数
+    description: 新客已支付订单数，口径与订单数一致且 is_new_user = true
+    sql_expression: "COUNT(DISTINCT CASE WHEN fact_order.is_new_user THEN fact_order.order_id END)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, month, channel, channel_type, category, region]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1
+
+  old_user_order_count:
+    display_name: 老客订单数
+    description: 老客已支付订单数，口径与订单数一致且 is_new_user = false
+    sql_expression: "COUNT(DISTINCT CASE WHEN NOT fact_order.is_new_user THEN fact_order.order_id END)"
+    source_table: fact_order
+    default_time_column: order_date_key
+    dimensions: [date, month, channel, channel_type, category, region]
+    owner: operations
+    access_roles: [admin, finance, operations, analyst]
+    status: approved
+    version: 1

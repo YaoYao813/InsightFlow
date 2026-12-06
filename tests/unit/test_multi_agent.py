@@ -15,6 +15,7 @@ from app.agents.multi import (
     _needs_net_gmv,
     _needs_period_split,
     _needs_prior_quarter,
+    _needs_reason_cross,
     _needs_scale_baseline,
     _precomputed_intent,
     _sanitize_steps,
@@ -465,6 +466,16 @@ def test_plan_templates_cover_common_patterns(catalog: SemanticCatalog) -> None:
     assert "gmv" in refund_tradeoff.steps[0].metrics
     assert "order_count" in refund_tradeoff.steps[0].metrics
 
+    old_customer = build_template_plan(
+        "2025 年第三季度老客 GMV 下降但订单数上升，增长质量怎么样？",
+        [],
+        metrics,
+        glossary,
+    )
+    assert old_customer is not None
+    assert "old_user_order_count" in old_customer.steps[0].metrics
+    assert "order_count" not in old_customer.steps[0].metrics
+
     refund_comparison = build_template_plan(
         "对比 2025 年 3 月和 4 月，哪个品类退款金额增加最多？为什么？",
         [],
@@ -619,6 +630,26 @@ def test_comparison_without_amount_delta_is_detected() -> None:
         )
     ]
     assert not _needs_amount_delta("11 月 GMV 比 10 月增长多少？", [], results_with_delta)
+
+
+def test_reason_cross_detects_top_brand_without_reason() -> None:
+    outcome = AgentOutcome(
+        question="品牌退款",
+        status="success",
+        row_count=2,
+        columns=[
+            ColumnMeta(name="brand", type="VARCHAR"),
+            ColumnMeta(name="refund_amount", type="DECIMAL"),
+        ],
+        rows=[["云舟", 25290.07], ["晨露", 20352.10]],
+    )
+    result = _needs_reason_cross(
+        "2025 年退款金额最高的品牌是什么？主要退款原因是什么？",
+        [(PlanStep(question="各品牌退款金额"), outcome)],
+    )
+    assert result is not None
+    assert result[0] == "brand"
+    assert result[1] == "云舟"
 
 
 def test_refund_tradeoff_requires_scale_baseline() -> None:

@@ -227,7 +227,7 @@ but do not eliminate, LLM nondeterminism.
   Final merge gate: business **24/24** (avg 3567 ms), full **80/80**
   (1089 ms / P95 1852 ms), holdout **30/30** (1225 / 2508), hard **20/20**
   (1350 / 1944). See [MULTI_AGENT.md](MULTI_AGENT.md).
-- Expanded business holdout (26 cases): **23/26** after evidence-selection
+- Expanded business holdout (26 cases): **26/26** (now a regression suite, not a clean holdout) after evidence-selection
   fixes; failures and systematic-gap candidates are documented in
   [BUSINESS_HOLDOUT.md](BUSINESS_HOLDOUT.md).
-- Test suite: **236 passed, 2 skipped**.
+- Test suite: **237 passed, 2 skipped**.

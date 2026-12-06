@@ -250,6 +250,12 @@ def _tradeoff_plan(
         names = _extend(names, metrics, ("order_count", "aov"))
     if "订单" in question:
         names = _extend(names, metrics, ("order_count",))
+    if "老客" in question and "old_user_order_count" in metrics:
+        names = [name for name in names if name != "order_count"]
+        names = _extend(names, metrics, ("old_user_order_count",))
+    if "新客" in question and "new_user_order_count" in metrics:
+        names = [name for name in names if name != "order_count"]
+        names = _extend(names, metrics, ("new_user_order_count",))
     if "退款" in question:
         names = _extend(names, metrics, ("refund_amount", "refund_rate"))
     if "退款" in question and any(

@@ -466,6 +466,77 @@ def _needs_scale_baseline(
     return True
 
 
+_REASON_DIMENSIONS = {
+    "品牌": "brand",
+    "品类": "category",
+    "用户等级": "user_level",
+}
+
+
+def _needs_reason_cross(
+    question: str,
+    results: list[tuple[PlanStep, AgentOutcome]],
+) -> tuple[str, str, PlanStep] | None:
+    """Top brand/category/level in a refund question needs its own reason split."""
+    if "原因" not in question or "退款" not in question:
+        return None
+    for label, dimension in _REASON_DIMENSIONS.items():
+        if label not in question:
+            continue
+        for step, outcome in results:
+            if outcome.status != "success" or not outcome.columns:
+                continue
+            columns = [column.name.lower() for column in outcome.columns]
+            if dimension not in columns:
+                continue
+            index = columns.index(dimension)
+            numeric = [
+                (float(row[i]), row)
+                for row in outcome.rows
+                for i in range(len(columns))
+                if i < len(row)
+                and isinstance(row[i], (Decimal, int, float))
+                and not isinstance(row[i], bool)
+            ]
+            if not numeric:
+                continue
+            _value, top_row = max(numeric, key=lambda item: item[0])
+            if index >= len(top_row):
+                continue
+            top = str(top_row[index])
+            if top:
+                return dimension, top, step
+    return None
+
+
+def _period_label(time_range: dict[str, str] | None) -> str:
+    if not time_range or not time_range.get("start"):
+        return "2025年"
+    start = time_range["start"]
+    end = time_range.get("end") or start
+    year, month = start[:4], int(start[5:7])
+    if month == 1 and end[5:7] == "12":
+        return f"{year}年"
+    if start[:7] == end[:7]:
+        return f"{year}年{month}月"
+    return f"{year}年"
+
+
+def _reason_cross_followup(dimension: str, top: str, step: PlanStep) -> PlanStep:
+    suffix = {"brand": "品牌", "category": "品类", "user_level": "用户"}.get(dimension, "")
+    if dimension == "user_level" and top.endswith("用户"):
+        suffix = ""
+    period = _period_label(step.time_range)
+    return PlanStep(
+        question=f"{period}{top}{suffix}各退款原因的退款金额分别是多少？",
+        purpose="补齐目标维度内的退款原因",
+        intent="comparison",
+        metrics=["refund_amount"],
+        time_range=step.time_range,
+        dimensions=["refund_reason"],
+    )
+
+
 def _scale_followup(steps: list[PlanStep]) -> PlanStep:
     base = steps[0].question.rstrip("。？? ")[:300]
     return PlanStep(
@@ -1092,6 +1163,11 @@ class MultiAgentRunner:
         if _needs_scale_baseline(question, history, results):
             followups.append(_scale_followup(steps))
             missing.append("缺少 GMV/订单规模基线")
+        reason_cross = _needs_reason_cross(question, results)
+        if reason_cross is not None:
+            dimension, top, step = reason_cross
+            followups.append(_reason_cross_followup(dimension, top, step))
+            missing.append("缺少目标维度内的退款原因")
         for step, outcome in results:
             if outcome.status == "success" and _needs_period_split(step, outcome):
                 followups.append(_period_split_followup(step))
