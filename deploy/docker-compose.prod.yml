@@ -28,6 +28,7 @@ services:
       SEMANTIC_DIR: /app/app/semantic
       CHROMA_PATH: /app/data/chroma
       EMBEDDING_CACHE_PATH: /app/data/fastembed_cache
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
       VECTOR_BACKEND: chroma
       EMBEDDING_BACKEND: fastembed
     volumes:
@@ -104,6 +105,7 @@ services:
       SEMANTIC_DIR: /app/app/semantic
       CHROMA_PATH: /app/data/chroma
       EMBEDDING_CACHE_PATH: /app/data/fastembed_cache
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
       VECTOR_BACKEND: chroma
       EMBEDDING_BACKEND: fastembed
     volumes:

@@ -116,6 +116,7 @@ cp .env.vm.example .env.vm
 chmod 600 .env.vm
 # set LLM_API_KEY, JWT_SECRET, ADMIN_PASSWORD
 # PIP_INDEX_URL defaults to a Tsinghua mirror in .env.vm.example
+# HF_ENDPOINT defaults to hf-mirror.com in .env.vm.example
 ```
 
 ### 4. Start
@@ -180,6 +181,10 @@ cd deploy
 ./deploy.sh          # rebuild image, migrate, refresh data, restart
 ./backup.sh          # before risky migrations or data refreshes
 ```
+
+If FastEmbed cannot reach huggingface.co, keep `HF_ENDPOINT=https://hf-mirror.com`
+in `.env.vm` (or the production equivalent). The model is cached under
+`data/fastembed_cache` after the first successful ingest.
 
 For data-only refresh:
 
