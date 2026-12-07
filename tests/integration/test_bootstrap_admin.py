@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import verify_password
-from app.db.bootstrap import bootstrap_admin
+from app.db.bootstrap_admin import bootstrap_admin
 from app.db.models import AppUser, Role, UserRole
 
 
