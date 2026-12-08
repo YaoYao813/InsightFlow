@@ -338,6 +338,31 @@ data: {
 - 客户端断开后，服务端应取消未完成的任务（协作取消）。
 - 同一 `request_id` 重连可用 `Last-Event-ID`（可选实现）。
 
+### `GET /api/v1/runs/{run_id}/export`
+
+导出一次已完成运行的结果。需要 `chat:ask`；只能导出自己的运行，`admin` 可导出任意运行。
+
+查询参数：
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `format` | `xlsx` \| `pdf` | `xlsx` | 导出格式 |
+
+响应：
+
+- `200`：`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 或 `application/pdf`，带 `Content-Disposition: attachment`。
+- `400`：运行没有可导出的表格结果（澄清/拒答/失败/旧数据）。
+- `403`：不是运行所有者且不是 admin。
+- `404`：运行不存在。
+
+说明：
+
+- 报告由运行结束时保存的 `agent_run.result_snapshot` 确定性渲染；**不重新执行 SQL，不调用 LLM**。
+- 图表选择是确定性的：单值 → stat，时间维度 → 折线，类目维度 → 降序条形，负值/无值 → 仅表格。
+- XLSX 含摘要、数据、图表、SQL、引用工作表；PDF 含摘要、图表、数据明细和依据。
+- 快照最多保存 `QUERY_MAX_ROWS` 行（默认 1000）。多 Agent 运行导出主结果表（行数最多的成功子查询）。
+- 导出响应带 `Cache-Control: no-store`。
+
 ### `POST /api/v1/chat/{conversation_id}/resume`
 
 用于人工澄清/确认后恢复（如果启用了 `interrupt`）。

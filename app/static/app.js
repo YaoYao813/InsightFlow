@@ -369,6 +369,15 @@ function createAssistantCard() {
   const tableWrap = el("div", "table-wrap");
   tableBlock.append(tableLabel, chartHolder, tableWrap, tableMeta);
 
+  const exportActions = el("div", "export-actions");
+  exportActions.hidden = true;
+  const exportNote = el("span", "export-note", "确定性渲染报告");
+  const xlsxButton = el("button", "button ghost", "导出 Excel");
+  const pdfButton = el("button", "button ghost", "导出 PDF");
+  xlsxButton.type = "button";
+  pdfButton.type = "button";
+  exportActions.append(xlsxButton, pdfButton, exportNote);
+
   const citations = el("div", "citations");
   citations.hidden = true;
 
@@ -378,9 +387,32 @@ function createAssistantCard() {
   const stageGrid = el("div", "stage-grid");
   details.append(stageGrid);
 
-  body.append(sqlBlock, tableBlock, citations, details);
+  body.append(sqlBlock, tableBlock, exportActions, citations, details);
   card.append(head, body);
   messagesEl.append(card);
+
+  let currentRunId = null;
+  let hasTable = false;
+  const runExport = async (format, button) => {
+    if (!currentRunId) return;
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = "导出中…";
+    try {
+      await downloadExport(currentRunId, format);
+      button.textContent = "已下载";
+    } catch (error) {
+      button.textContent = "导出失败";
+      button.title = error.message;
+    } finally {
+      window.setTimeout(() => {
+        button.textContent = original;
+        button.disabled = false;
+      }, 1600);
+    }
+  };
+  xlsxButton.addEventListener("click", () => runExport("xlsx", xlsxButton));
+  pdfButton.addEventListener("click", () => runExport("pdf", pdfButton));
 
   const api = {
     element: card,
@@ -422,7 +454,13 @@ function createAssistantCard() {
       if (!data || !Array.isArray(data.columns) || !Array.isArray(data.rows)) return;
       renderTable(api, data);
       tableBlock.hidden = false;
+      hasTable = true;
       renderChart(chartHolder, data.columns, data.rows);
+    },
+    showExport(runId) {
+      if (!hasTable || !runId) return;
+      currentRunId = runId;
+      exportActions.hidden = false;
     },
     addCitation(data) {
       if (!data) return;
@@ -883,12 +921,37 @@ function handleEvent(card, event) {
       stopTimer();
       card.setStatus(`${label} · ${seconds}s`);
       card.showTimings(data?.stage_timings || {});
+      if (data?.status === "success") card.showExport(data?.run_id);
       if (data?.conversation_id) state.conversationId = data.conversation_id;
       break;
     }
     default:
       break;
   }
+}
+
+async function downloadExport(runId, format) {
+  let response;
+  try {
+    response = await fetch(`/api/v1/runs/${runId}/export?format=${format}`, {
+      headers: { Authorization: `Bearer ${state.token}` },
+    });
+  } catch {
+    throw new ApiError("网络错误，无法下载报告", 0);
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new ApiError(payload?.message || `导出失败（HTTP ${response.status}）`, response.status);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `insightflow-${runId}.${format}`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function streamChat(message, card) {

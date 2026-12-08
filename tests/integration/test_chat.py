@@ -83,6 +83,11 @@ async def test_chat_success_streams_events_and_persists(
         assert runs[0].prompt_tokens == 2
         assert runs[0].completion_tokens == 2
         assert runs[0].step_count >= 7
+        assert runs[0].result_snapshot is not None
+        snapshot = runs[0].result_snapshot
+        assert snapshot["columns"][0]["name"] == "order_count"
+        assert snapshot["row_count"] == 1
+        assert len(snapshot["rows"]) == 1
 
         conversations = list((await session.execute(select(Conversation))).scalars())
         assert len(conversations) == 1
@@ -123,6 +128,7 @@ async def test_chat_clarifies_ambiguous_time(
         run = (await session.execute(select(AgentRun))).scalars().first()
         assert run is not None
         assert run.status == "clarify"
+        assert run.result_snapshot is None
 
 
 async def test_chat_refuses_out_of_domain_question(

@@ -323,6 +323,7 @@ class AgentRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     replan_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     answer: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
+    result_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
 
 
 class ToolCall(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):

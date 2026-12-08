@@ -295,9 +295,12 @@ erDiagram
 | `replan_count` | INTEGER | default 0 | |
 | `answer` | TEXT | | |
 | `error` | TEXT | | |
+| `result_snapshot` | JSONB | | 有界结果快照，供确定性导出；最多 `QUERY_MAX_ROWS` 行 |
 | `created_at` | TIMESTAMPTZ | NOT NULL, default now() | |
 
 索引：`idx_agent_run_user(user_id, created_at DESC)`、`idx_agent_run_status(status)`。
+
+`result_snapshot` 只保存已执行结果的列、行、答案、SQL、表名与引用，不保存 prompt、token 或额外 PII；导出接口不重跑 SQL。保留期与 `agent_run` 相同。
 
 #### `tool_call`
 

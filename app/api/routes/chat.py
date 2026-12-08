@@ -26,6 +26,7 @@ from app.core.logging import get_logger
 from app.core.schemas import BaseSchema
 from app.db.models import DataSource
 from app.rag.retrieval import load_retriever
+from app.report.snapshot import build_report_snapshot
 from app.semantic.catalog import get_catalog
 
 logger = get_logger(__name__)
@@ -74,6 +75,11 @@ async def _persist_outcome(
         "clarify": "clarify",
         "refused": "refused",
     }.get(outcome.status, "failed")
+    try:
+        snapshot = build_report_snapshot(outcome)
+    except Exception:  # noqa: BLE001 - snapshot is an enhancement, never fail the run
+        logger.exception("failed to build report snapshot")
+        snapshot = None
     await trace_repo.finish_agent_run(
         run_id,
         status=status,
@@ -84,6 +90,7 @@ async def _persist_outcome(
         prompt_tokens=outcome.prompt_tokens,
         completion_tokens=outcome.completion_tokens,
         model=outcome.model,
+        result_snapshot=snapshot,
     )
 
 

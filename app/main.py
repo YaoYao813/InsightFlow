@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agents.factory import build_agent_runner
-from app.api.routes import audit, auth, chat, health, internal, memories, metrics
+from app.api.routes import audit, auth, chat, health, internal, memories, metrics, reports
 from app.core import metrics as runtime_metrics
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
@@ -91,10 +91,15 @@ def create_app(
         await dispose_engine()
         logger.info("insightflow stopped")
 
+    # Production must not expose Swagger/ReDoc; the UI and API stay available.
+    docs_enabled = cfg.app_env != "production"
     app = FastAPI(
         title="InsightFlow",
         version=cfg.app_version,
         description="Read-only, auditable business analytics platform",
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
         lifespan=lifespan,
     )
     app.state.settings = cfg
@@ -216,6 +221,7 @@ def create_app(
     app.include_router(metrics.router)
     app.include_router(audit.router)
     app.include_router(memories.router)
+    app.include_router(reports.router)
     app.include_router(chat.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

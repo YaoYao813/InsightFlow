@@ -52,6 +52,7 @@ class TraceRepository:
         prompt_tokens: int = 0,
         completion_tokens: int = 0,
         model: str | None = None,
+        result_snapshot: dict[str, Any] | None = None,
     ) -> None:
         async with self._session_factory() as session:
             row = await session.get(AgentRun, run_id)
@@ -64,6 +65,7 @@ class TraceRepository:
             row.step_count = step_count
             row.prompt_tokens = prompt_tokens
             row.completion_tokens = completion_tokens
+            row.result_snapshot = result_snapshot
             if model:
                 row.model = model
             await session.commit()

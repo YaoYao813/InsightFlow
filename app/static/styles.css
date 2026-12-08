@@ -756,6 +756,19 @@ tbody tr:hover {
   background: color-mix(in srgb, var(--brand-wash) 55%, transparent);
 }
 
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.export-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .table-meta {
   color: var(--muted);
   font-size: 11px;
