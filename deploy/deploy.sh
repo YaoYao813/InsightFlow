@@ -8,7 +8,15 @@ if [[ ! -f .env.prod ]]; then
   exit 1
 fi
 
-COMPOSE=(docker compose -f docker-compose.prod.yml --env-file .env.prod)
+FILES=(-f docker-compose.prod.yml)
+obs="${OBSERVABILITY:-}"
+if [[ -z "$obs" ]]; then
+  obs="$(sed -n 's/^OBSERVABILITY=//p' .env.prod | tail -n 1)"
+fi
+if [[ "$obs" == "1" ]]; then
+  FILES+=(-f docker-compose.observability.yml)
+fi
+COMPOSE=(docker compose "${FILES[@]}" --env-file .env.prod)
 
 echo "==> build api image"
 "${COMPOSE[@]}" build api

@@ -55,6 +55,19 @@ jobs:
       - name: PostgreSQL security integration
         run: pytest tests/integration/test_postgres_security.py -q -m postgres
 
+  observability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Prometheus config and alerts
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/deploy/observability/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v2.55.1 check config /etc/prometheus/prometheus.yml
+      - name: Validate Grafana dashboard JSON
+        run: |
+          python -c "import json; json.load(open('deploy/observability/grafana/dashboards/insightflow-overview.json'))"
+
   image:
     runs-on: ubuntu-latest
     needs: [sqlite, postgres]

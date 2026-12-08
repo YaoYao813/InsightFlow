@@ -6,6 +6,7 @@ import json
 
 import httpx
 import pytest
+from prometheus_client import REGISTRY
 
 from app.core.errors import LlmError
 from app.llm.fake import DisabledLlmClient, FakeLlmClient
@@ -116,6 +117,8 @@ async def test_openai_compatible_client_streams_and_measures_ttft() -> None:
 
 
 async def test_openai_compatible_client_http_error_does_not_leak_body() -> None:
+    before = REGISTRY.get_sample_value("insightflow_llm_errors_total", {"stage": "client"}) or 0
+
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="prompt fragment secret-key")
 
@@ -128,3 +131,6 @@ async def test_openai_compatible_client_http_error_does_not_leak_body() -> None:
     with pytest.raises(LlmError, match="HTTP 500") as exc_info:
         await client.complete([LlmMessage(role="user", content="q")])
     assert "secret-key" not in str(exc_info.value)
+
+    after = REGISTRY.get_sample_value("insightflow_llm_errors_total", {"stage": "client"}) or 0
+    assert after == before + 1

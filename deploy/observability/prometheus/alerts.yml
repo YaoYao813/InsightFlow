@@ -1,0 +1,108 @@
+groups:
+  - name: insightflow-availability
+    rules:
+      - alert: InsightFlowApiDown
+        expr: up{job="insightflow-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "InsightFlow API is not scrapeable"
+          description: "Prometheus has failed to scrape insightflow-api for 2 minutes."
+
+      - alert: InsightFlowReadyFailing
+        expr: probe_success{job="insightflow-ready"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "InsightFlow /ready is failing"
+          description: "The readiness probe fails; PostgreSQL, DuckDB or Redis may be unavailable."
+
+      - alert: InsightFlowHigh5xxRate
+        expr: |
+          (
+            sum(rate(insightflow_http_requests_total{status=~"5.."}[5m]))
+            /
+            sum(rate(insightflow_http_requests_total[5m]))
+          ) > 0.02
+          and
+          sum(rate(insightflow_http_requests_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "InsightFlow 5xx rate above 2%"
+          description: "5xx ratio is {{ $value | humanizePercentage }} over the last 5 minutes."
+
+      - alert: InsightFlowP95LatencyHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(insightflow_http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "InsightFlow HTTP P95 latency above 5s"
+          description: "P95 HTTP latency is {{ $value | humanizeDuration }}."
+
+  - name: insightflow-agent
+    rules:
+      - alert: InsightFlowAgentErrorRateHigh
+        expr: |
+          (
+            sum(rate(insightflow_agent_runs_total{status="error"}[10m]))
+            /
+            sum(rate(insightflow_agent_runs_total[10m]))
+          ) > 0.1
+          and
+          sum(rate(insightflow_agent_runs_total[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "InsightFlow agent error rate above 10%"
+          description: "Agent runs are failing more than usual; check logs and the LLM provider."
+
+      - alert: InsightFlowLlmErrors
+        expr: increase(insightflow_llm_errors_total[10m]) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "InsightFlow LLM client errors"
+          description: "More than 3 LLM client errors in the last 10 minutes."
+
+      - alert: InsightFlowGuardRejectionSpike
+        expr: increase(insightflow_guard_rejections_total[10m]) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "InsightFlow SQL guard rejection spike"
+          description: "More than 5 guard rejections in 10 minutes; inspect query_audit."
+
+      - alert: InsightFlowDailyTokenBudget
+        expr: increase(insightflow_agent_tokens_total[24h]) > 2000000
+        labels:
+          severity: warning
+        annotations:
+          summary: "InsightFlow daily token budget exceeded"
+          description: "More than 2,000,000 tokens in the last 24 hours; tune the budget or provider limits."
+
+  - name: insightflow-host
+    rules:
+      - alert: InsightFlowDiskUsageHigh
+        expr: |
+          (
+            node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            - node_filesystem_free_bytes{fstype!~"tmpfs|overlay|squashfs"}
+          )
+          /
+          node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "InsightFlow VM disk above 80%"
+          description: "Free disk space on {{ $labels.mountpoint }} is below 20%."

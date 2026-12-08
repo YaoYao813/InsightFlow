@@ -1,0 +1,13 @@
+route:
+  receiver: default
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: default
+    # Add a webhook, email or Slack receiver here before relying on paging.
+    # Example:
+    # webhook_configs:
+    #   - url: https://hooks.example.com/insightflow

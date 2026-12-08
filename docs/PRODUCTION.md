@@ -62,12 +62,17 @@ The `init` job runs:
 
 ```text
 alembic upgrade head
-python -m app.db.bootstrap_admin
 python -m app.semantic.loader --validate --sync
+python -m app.db.bootstrap_admin
 python -m app.db.security_check
 python -m app.data.build_warehouse
 python -m app.rag.ingest
 ```
+
+Semantic sync must run before `bootstrap_admin`: it creates the table/column
+catalogue, and `bootstrap_admin` only installs the operations column-mask
+policies when those catalogue rows already exist. Reversing the order makes
+`security_check` fail closed on a fresh database.
 
 6. Check:
 
@@ -205,6 +210,10 @@ For data-only refresh:
 Caddy returns 404 for `/internal/metrics` on the public hostname. Scrape it from
 the private Docker network, e.g. `api:8000/internal/metrics`.
 
+With `APP_ENV=production`, `/docs`, `/redoc` and `/openapi.json` are disabled.
+`/ready` reports the vector index as `disabled`, `empty`, `ok:<count>`, or
+`error: ...`; vector state is informational and does not flip readiness.
+
 ### Metrics
 
 - HTTP requests/latency by route/status;
@@ -220,26 +229,108 @@ the private Docker network, e.g. `api:8000/internal/metrics`.
 The application writes structured JSON logs with `request_id` and
 `agent_run_id`. Ship them to your log platform; do not log prompts or PII.
 
-### Suggested alerts
+### Prometheus + Grafana stack
 
-- `/ready` failing for 2 minutes;
-- 5xx rate > 2%;
-- HTTP P95 > 5s;
-- LLM error/timeout rate > 5%;
-- guard rejection spike;
-- PostgreSQL connection failures;
-- disk usage > 80%;
-- daily token cost above budget.
+Optional overlay files:
+
+| File | Purpose |
+|---|---|
+| `deploy/docker-compose.observability.yml` | Prometheus, Grafana, node-exporter, blackbox-exporter |
+| `deploy/observability/prometheus/prometheus.yml` | scrape jobs for API, `/ready`, node and self |
+| `deploy/observability/prometheus/alerts.yml` | availability, 5xx, latency, agent/LLM, guard, token and disk alerts |
+| `deploy/observability/blackbox/blackbox.yml` | HTTP probe module |
+| `deploy/observability/alertmanager/alertmanager.yml` | alert routing (default receiver is intentionally empty) |
+| `deploy/observability/grafana/...` | datasource, dashboard provider and `InsightFlow Overview` |
+
+Set `OBSERVABILITY=1` in `.env.prod` to make `deploy.sh` and `deploy-image.sh`
+include the overlay (so `--remove-orphans` keeps the monitoring containers).
+`GRAFANA_ADMIN_PASSWORD` is required when the overlay is enabled.
+
+Start manually:
+
+```bash
+cd deploy
+docker compose -f docker-compose.prod.yml -f docker-compose.observability.yml \
+  --env-file .env.prod up -d
+```
+
+Prometheus and Grafana bind to `127.0.0.1` only. Reach them through an SSH
+tunnel:
+
+```bash
+ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 user@vm
+# Grafana: http://127.0.0.1:3000
+# Prometheus: http://127.0.0.1:9090
+# Alertmanager: http://127.0.0.1:9093
+```
+
+Prometheus evaluates the alert rules and forwards firing alerts to
+Alertmanager. The default receiver in `alertmanager.yml` is empty on purpose;
+add a webhook, email or Slack receiver before relying on paging.
+
+Implemented alerts:
+
+- `InsightFlowApiDown` — scrape failing for 2 minutes;
+- `InsightFlowReadyFailing` — `/ready` probe failing (covers PostgreSQL, DuckDB, Redis);
+- `InsightFlowHigh5xxRate` — 5xx ratio > 2% for 5 minutes;
+- `InsightFlowP95LatencyHigh` — HTTP P95 > 5 s for 5 minutes;
+- `InsightFlowAgentErrorRateHigh` — agent `error` status > 10% for 10 minutes;
+- `InsightFlowLlmErrors` — > 3 LLM client errors in 10 minutes;
+- `InsightFlowGuardRejectionSpike` — > 5 guard rejections in 10 minutes;
+- `InsightFlowDailyTokenBudget` — > 2,000,000 tokens in 24 hours (tune in `alerts.yml`);
+- `InsightFlowDiskUsageHigh` — node filesystem > 80% for 10 minutes.
+
+The stack is optional. Prometheus/Grafana add roughly 400–600 MB of memory; on a
+4 GB VM prefer an 8 GB VM or a separate monitoring host. Prometheus retention is
+15 days.
 
 ## CI/CD
 
 - PR: lint, full SQLite tests, PostgreSQL security tests, Docker image build.
 - Tag/manual: `.github/workflows/release.yml` pushes `ghcr.io/yaoyao813/insightflow`.
-- VM deploy is `deploy/deploy.sh`; run it from CI over SSH when the host secret is
-  configured, or run manually for the pilot.
+- Manual build-from-source: `deploy/deploy.sh`.
+- Manual image deploy: `.github/workflows/deploy.yml` (`workflow_dispatch` only).
 
-Recommended next step: add a protected `production` GitHub Environment with
-required reviewers and SSH deploy secrets.
+### Image deploy workflow
+
+The workflow is deliberately manual and gated by a protected `production`
+GitHub Environment with required reviewers.
+
+Inputs:
+
+- `image_tag`: `latest` or a released tag such as `v0.1.0`;
+- `confirm`: must be exactly `deploy`.
+
+Secrets:
+
+| Secret | Purpose |
+|---|---|
+| `DEPLOY_HOST` | VM hostname/IP |
+| `DEPLOY_USER` | SSH user |
+| `DEPLOY_PATH` | repository path on the VM |
+| `DEPLOY_SSH_KEY` | private key for the deploy user |
+| `DEPLOY_KNOWN_HOSTS` | pinned host key line |
+| `DEPLOY_DOMAIN` | public TLS domain for the final health check |
+
+Optional repository variable `IMAGE_REPOSITORY` defaults to
+`ghcr.io/yaoyao813/insightflow`.
+
+The workflow fetches the tag (`latest` maps to `origin/main`) on the VM with
+`git checkout --force`, discarding tracked local changes; `.env.prod` is
+untracked and preserved. It then runs `deploy/deploy-image.sh`:
+
+```text
+backup PostgreSQL + data/
+docker compose pull api
+pin IMAGE in .env.prod
+init job: alembic + semantic sync + bootstrap_admin + security_check + warehouse + RAG
+docker compose up -d
+wait for /ready
+on failure: retag and restart the previous API image
+```
+
+Keep migrations additive so an automatic API rollback remains safe. The
+workflow does not roll back database migrations.
 
 ## Security operations
 
@@ -266,6 +357,9 @@ required reviewers and SSH deploy secrets.
   registries.
 - Audit rows are append-only at the application layer; grant DB roles without
   UPDATE/DELETE on `query_audit`.
+- `agent_run.result_snapshot` stores the bounded executed result (up to
+  `QUERY_MAX_ROWS`) for deterministic exports. It follows the same retention as
+  agent runs and is only readable through the owner/admin export endpoint.
 
 ### LLM
 
@@ -295,4 +389,3 @@ Restore:
 - No HA/failover for the VM or Redis.
 - No SSO/multi-tenant user provisioning yet.
 - No automated dashboard stack; metrics endpoint is ready for Prometheus.
-- `province`/`region` refund dimensions are still a known semantic gap.

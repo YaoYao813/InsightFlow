@@ -5,15 +5,25 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 
 from app.core.errors import LlmError
 from app.core.logging import get_logger
+from app.core.metrics import LLM_ERRORS
 from app.llm.models import LlmMessage, LlmResponse, LlmUsage
 
 logger = get_logger(__name__)
+
+
+def _llm_error(message: str, *, cause: Exception | None = None) -> NoReturn:
+    """Count one client-side LLM failure, then raise a safe error."""
+    LLM_ERRORS.labels(stage="client").inc()
+    error = LlmError(message)
+    if cause is not None:
+        raise error from cause
+    raise error
 
 
 class OpenAICompatibleClient:
@@ -109,13 +119,13 @@ class OpenAICompatibleClient:
                 async with client.stream("POST", url, headers=headers, json=payload) as response:
                     connect_ms = int((time.perf_counter() - started) * 1000)
                     if response.status_code >= 400:
-                        raise LlmError(f"LLM returned HTTP {response.status_code}")
+                        _llm_error(f"LLM returned HTTP {response.status_code}")
                     content, usage, model_name, ttft_ms = await self._read_stream(response, started)
             else:
                 response = await client.post(url, headers=headers, json=payload)
                 if response.status_code >= 400:
                     # Never echo the response body: it can contain prompt fragments.
-                    raise LlmError(f"LLM returned HTTP {response.status_code}")
+                    _llm_error(f"LLM returned HTTP {response.status_code}")
                 try:
                     body = response.json()
                     choice = body["choices"][0]
@@ -123,14 +133,14 @@ class OpenAICompatibleClient:
                     usage = body.get("usage") or {}
                     model_name = str(body.get("model") or self.model)
                 except (ValueError, KeyError, IndexError, TypeError) as exc:
-                    raise LlmError("LLM returned an unexpected response shape") from exc
+                    _llm_error("LLM returned an unexpected response shape", cause=exc)
         except httpx.TimeoutException as exc:
-            raise LlmError("LLM request timed out") from exc
+            _llm_error("LLM request timed out", cause=exc)
         except httpx.HTTPError as exc:
-            raise LlmError("LLM request failed") from exc
+            _llm_error("LLM request failed", cause=exc)
 
         if not isinstance(content, str) or not content:
-            raise LlmError("LLM returned empty content")
+            _llm_error("LLM returned empty content")
 
         latency_ms = int((time.perf_counter() - started) * 1000)
         prompt_tokens = int(usage.get("prompt_tokens") or 0)
@@ -186,7 +196,7 @@ class OpenAICompatibleClient:
             if not isinstance(chunk, dict):
                 continue
             if chunk.get("error"):
-                raise LlmError("LLM stream returned an error")
+                _llm_error("LLM stream returned an error")
             if chunk.get("model"):
                 model_name = str(chunk["model"])
             if chunk.get("usage"):
