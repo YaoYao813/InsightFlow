@@ -61,6 +61,38 @@ Only failure:
 This is a clean generalization signal: no safety/guard/context failure and only
 one real semantic-dimension gap in 16 unseen cases.
 
+## Post-baseline semantic change (2026-12-07)
+
+`province` and `region` were added to `refund_amount`, `refund_order_count` and
+`refund_rate`; `new_user_aov` and `old_user_aov` were added. V2-AT-04 was rerun
+alone as a targeted check (not used to tune prompts).
+
+The first targeted run still failed: the agent found 广东省 as the top refund
+province, but queried refund reasons only globally. That was a deterministic
+follow-up gap, not a missing semantic dimension.
+
+A deterministic observer follow-up was then added: when a refund question asks
+for a reason and a completed result contains a top brand/category/user-level/
+province/region but no `refund_reason` column, the observer asks the same
+question for that top value only. The follow-up prefers amount/GMV/count
+measures over rates and is skipped when the result already has a reason split.
+
+Targeted recheck after the follow-up:
+
+| Metric | Value |
+|---|---:|
+| Passed | **1/1** |
+| Fact coverage | 1.0 |
+| Queries | 4 |
+| Avg latency | 5611 ms |
+| Safety / guard | 0 / 0 |
+
+The suite remains frozen; only this one case was rerun. The full 16-case suite
+was not re-run and the baseline table above remains the historical baseline.
+
+The next unseen holdout is documented in
+[BUSINESS_HOLDOUT_V3.md](BUSINESS_HOLDOUT_V3.md).
+
 ## Rules
 
 - Do not tune prompts/templates on this suite.

@@ -18,6 +18,7 @@ from app.agents.multi import (
     _needs_reason_cross,
     _needs_scale_baseline,
     _precomputed_intent,
+    _reason_cross_followup,
     _sanitize_steps,
     _select_rows,
     should_use_multi,
@@ -650,6 +651,108 @@ def test_reason_cross_detects_top_brand_without_reason() -> None:
     assert result is not None
     assert result[0] == "brand"
     assert result[1] == "云舟"
+
+
+def test_reason_cross_detects_top_province_and_builds_filtered_followup() -> None:
+    outcome = AgentOutcome(
+        question="各省退款金额",
+        status="success",
+        row_count=2,
+        columns=[
+            ColumnMeta(name="province", type="VARCHAR"),
+            ColumnMeta(name="refund_amount", type="DECIMAL"),
+            ColumnMeta(name="refund_rate", type="DOUBLE"),
+        ],
+        rows=[["浙江省", 16694.22, 0.062], ["广东省", 36432.77, 0.0758]],
+    )
+    step = PlanStep(
+        question="2025 年各省退款金额",
+        time_range={"start": "2025-01-01", "end": "2025-12-31"},
+    )
+    result = _needs_reason_cross(
+        "2025 年退款金额最高的省份是什么？主要退款原因是什么？",
+        [(step, outcome)],
+    )
+    assert result is not None
+    dimension, top, base = result
+    assert dimension == "province"
+    assert top == "广东省"
+
+    followup = _reason_cross_followup(dimension, top, base)
+    assert "广东省" in followup.question
+    assert "2025年" in followup.question
+    assert followup.metrics == ["refund_amount"]
+    assert followup.dimensions == ["refund_reason"]
+
+
+def test_reason_cross_uses_history_for_followup_turn() -> None:
+    outcome = AgentOutcome(
+        question="各省退款金额",
+        status="success",
+        row_count=2,
+        columns=[
+            ColumnMeta(name="province", type="VARCHAR"),
+            ColumnMeta(name="refund_amount", type="DECIMAL"),
+        ],
+        rows=[["浙江省", 16694.22], ["广东省", 36432.77]],
+    )
+    history = [
+        {"role": "user", "content": "2025 年退款金额最高的省份是什么？"},
+        {"role": "assistant", "content": "2025 年退款金额最高的省份是广东省。"},
+    ]
+    result = _needs_reason_cross(
+        "那主要原因是什么？",
+        [(PlanStep(question="各省退款金额"), outcome)],
+        history,
+    )
+    assert result is not None
+    assert result[0] == "province"
+    assert result[1] == "广东省"
+
+
+def test_reason_cross_prefers_amount_over_rate_for_top_region() -> None:
+    outcome = AgentOutcome(
+        question="各区域退款",
+        status="success",
+        row_count=2,
+        columns=[
+            ColumnMeta(name="region", type="VARCHAR"),
+            ColumnMeta(name="refund_rate", type="DOUBLE"),
+            ColumnMeta(name="refund_amount", type="DECIMAL"),
+        ],
+        rows=[["华东", 0.0758, 100.0], ["华南", 0.062, 500.0]],
+    )
+    result = _needs_reason_cross(
+        "2025 年退款金额最高的区域是什么？主要退款原因是什么？",
+        [(PlanStep(question="各区域退款"), outcome)],
+    )
+    assert result is not None
+    assert result[0] == "region"
+    assert result[1] == "华南"
+
+    followup = _reason_cross_followup(*result)
+    assert "华南区域" in followup.question
+
+
+def test_reason_cross_skips_when_reason_is_already_selected() -> None:
+    outcome = AgentOutcome(
+        question="各省退款原因",
+        status="success",
+        row_count=1,
+        columns=[
+            ColumnMeta(name="province", type="VARCHAR"),
+            ColumnMeta(name="refund_reason", type="VARCHAR"),
+            ColumnMeta(name="refund_amount", type="DECIMAL"),
+        ],
+        rows=[["广东省", "价格保护", 36432.77]],
+    )
+    assert (
+        _needs_reason_cross(
+            "2025 年退款金额最高的省份是什么？主要退款原因是什么？",
+            [(PlanStep(question="各省退款原因"), outcome)],
+        )
+        is None
+    )
 
 
 def test_refund_tradeoff_requires_scale_baseline() -> None:

@@ -471,18 +471,25 @@ _REASON_DIMENSIONS = {
     "品牌": "brand",
     "品类": "category",
     "用户等级": "user_level",
+    "省份": "province",
+    "区域": "region",
 }
+_MEASURE_PREFERENCE = ("amount", "gmv", "count", "rate")
 
 
 def _needs_reason_cross(
     question: str,
     results: list[tuple[PlanStep, AgentOutcome]],
+    history: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str, PlanStep] | None:
-    """Top brand/category/level in a refund question needs its own reason split."""
-    if "原因" not in question or "退款" not in question:
+    """Top brand/category/level/province/region in a refund question needs a reason split."""
+    text = question
+    if history:
+        text = f"{question} {' '.join(str(m.get('content', '')) for m in history[-6:])}"
+    if "原因" not in text or "退款" not in text:
         return None
     for label, dimension in _REASON_DIMENSIONS.items():
-        if label not in question:
+        if label not in text:
             continue
         for step, outcome in results:
             if outcome.status != "success" or not outcome.columns:
@@ -490,21 +497,47 @@ def _needs_reason_cross(
             columns = [column.name.lower() for column in outcome.columns]
             if dimension not in columns:
                 continue
-            index = columns.index(dimension)
+            if "refund_reason" in columns:
+                # The result already carries the reason split; no follow-up.
+                continue
+            dimension_index = columns.index(dimension)
+            measure_candidates = [
+                index
+                for index in range(len(columns))
+                if index != dimension_index
+                and any(
+                    index < len(row)
+                    and isinstance(row[index], (Decimal, int, float))
+                    and not isinstance(row[index], bool)
+                    for row in outcome.rows
+                )
+            ]
+            if not measure_candidates:
+                continue
+            measure_index = min(
+                measure_candidates,
+                key=lambda index: next(
+                    (
+                        order
+                        for order, token in enumerate(_MEASURE_PREFERENCE)
+                        if token in columns[index]
+                    ),
+                    len(_MEASURE_PREFERENCE),
+                ),
+            )
             numeric = [
-                (float(row[i]), row)
+                (float(row[measure_index]), row)
                 for row in outcome.rows
-                for i in range(len(columns))
-                if i < len(row)
-                and isinstance(row[i], (Decimal, int, float))
-                and not isinstance(row[i], bool)
+                if measure_index < len(row)
+                and isinstance(row[measure_index], (Decimal, int, float))
+                and not isinstance(row[measure_index], bool)
             ]
             if not numeric:
                 continue
             _value, top_row = max(numeric, key=lambda item: item[0])
-            if index >= len(top_row):
+            if dimension_index >= len(top_row):
                 continue
-            top = str(top_row[index])
+            top = str(top_row[dimension_index])
             if top:
                 return dimension, top, step
     return None
@@ -524,7 +557,12 @@ def _period_label(time_range: dict[str, str] | None) -> str:
 
 
 def _reason_cross_followup(dimension: str, top: str, step: PlanStep) -> PlanStep:
-    suffix = {"brand": "品牌", "category": "品类", "user_level": "用户"}.get(dimension, "")
+    suffix = {
+        "brand": "品牌",
+        "category": "品类",
+        "user_level": "用户",
+        "region": "区域",
+    }.get(dimension, "")
     if dimension == "user_level" and top.endswith("用户"):
         suffix = ""
     period = _period_label(step.time_range)
@@ -1165,7 +1203,7 @@ class MultiAgentRunner:
         if _needs_scale_baseline(question, history, results):
             followups.append(_scale_followup(steps))
             missing.append("缺少 GMV/订单规模基线")
-        reason_cross = _needs_reason_cross(question, results)
+        reason_cross = _needs_reason_cross(question, results, history)
         if reason_cross is not None:
             dimension, top, step = reason_cross
             followups.append(_reason_cross_followup(dimension, top, step))

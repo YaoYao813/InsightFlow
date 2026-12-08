@@ -149,7 +149,12 @@ Changes:
   intermediate answers, keeps first/last and numeric-extreme rows for larger
   results, and caps output at 500 tokens;
 - Observer is deterministic (no LLM call), with deterministic follow-ups for
-  amount delta, period split, prior quarter, net GMV, refund trade-off scale, comparison drivers and top-dimension reason splits;
+  amount delta, period split, prior quarter, net GMV, refund trade-off scale,
+  comparison drivers and top-dimension reason splits. Reason splits cover
+  brand, category, user level, province and region; the observer carries the
+  discovered top value into a reason-only follow-up, prefers amount/GMV/count
+  measures over rates, and skips the follow-up when `refund_reason` is already
+  in the result;
 - planner retries once on malformed output.
 
 Targeted 8-case check:
