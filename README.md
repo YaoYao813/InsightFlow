@@ -4,7 +4,7 @@
 
 > InsightFlow 只读分析。它不写 FlashMall OLTP、不建活动、不调库存、不进入秒杀主链路。
 
-文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Baseline](docs/BASELINE.md) · [Eval report](docs/EVAL_REPORT.md) · [Holdout/hard](docs/HOLDOUT_HARD.md) · [Business eval](docs/BUSINESS_EVAL.md) · [Business baseline](docs/BUSINESS_BASELINE.md) · [Multi-agent](docs/MULTI_AGENT.md) · [Business holdout](docs/BUSINESS_HOLDOUT.md) · [Unseen holdout v2](docs/BUSINESS_HOLDOUT_V2.md) · [Production](docs/PRODUCTION.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md) · [Phase 4B](docs/PHASE4B.md) · [Phase 4C](docs/PHASE4C.md) · [Latency](docs/LATENCY.md) · [Phase 6](docs/PHASE6.md) · [Demo](docs/DEMO.md) · [Resume](docs/RESUME.md)
+文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Baseline](docs/BASELINE.md) · [Eval report](docs/EVAL_REPORT.md) · [Holdout/hard](docs/HOLDOUT_HARD.md) · [Business eval](docs/BUSINESS_EVAL.md) · [Business baseline](docs/BUSINESS_BASELINE.md) · [Multi-agent](docs/MULTI_AGENT.md) · [Business holdout](docs/BUSINESS_HOLDOUT.md) · [Unseen holdout v2](docs/BUSINESS_HOLDOUT_V2.md) · [Unseen holdout v3](docs/BUSINESS_HOLDOUT_V3.md) · [Production](docs/PRODUCTION.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md) · [Phase 4B](docs/PHASE4B.md) · [Phase 4C](docs/PHASE4C.md) · [Latency](docs/LATENCY.md) · [Phase 6](docs/PHASE6.md) · [Demo](docs/DEMO.md) · [Resume](docs/RESUME.md)
 
 ## 当前阶段
 
@@ -118,6 +118,7 @@ pytest tests/evals -q
 
 - 登录、SSE 流式问数、SQL 高亮、结果表、引用来源、阶段耗时；
 - 单值结果用 stat tile，时间序列用折线图，其余用排序条形图；
+- 结果卡可导出 XLSX/PDF：服务端读取本次运行的有界结果快照，确定性渲染，不重跑 SQL、不调用 LLM；
 - 澄清/拒答是独立状态；表格始终保留，图表只是补充；
 - 明暗主题、CSP/nosniff/no-referrer 安全头，未使用 `innerHTML` 渲染不可信数据。
 

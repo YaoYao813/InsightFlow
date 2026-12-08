@@ -1,0 +1,515 @@
+{
+  "name": "business_holdout_v3",
+  "version": "v1",
+  "description": "Unseen 16-case holdout with new windows (Sep/Oct/Nov/Q3/Q4), region/channel_type/province-rate dimensions and new/old AOV. Do not tune prompts/templates on these failures.",
+  "cases": [
+    {
+      "case_key": "V3-MT-01",
+      "title": "十月区域 GMV 追问退款",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 10 月各区域 GMV 是多少？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "退款金额也一起看。",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "oct_top_region_gmv",
+          "description": "",
+          "sql": "SELECT u.region, SUM(o.pay_amount) AS v FROM fact_order o JOIN dim_user u ON o.user_id = u.user_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-10-31' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "oct_top_region_refund",
+          "description": "",
+          "sql": "SELECT u.region, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_user u ON o.user_id = u.user_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-10-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-11-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "region"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "V3-MT-02",
+      "title": "十月新客追问老客",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 10 月新客 GMV 是多少？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "老客呢？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "oct_new_gmv",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-10-31'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "oct_old_gmv",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN NOT is_new_user THEN pay_amount ELSE 0 END) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-10-31'",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 2
+    },
+    {
+      "case_key": "V3-MT-03",
+      "title": "十一月渠道追问退款率",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 11 月各渠道 GMV 是多少？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "退款率也一起看。",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "nov_top_channel_gmv",
+          "description": "",
+          "sql": "SELECT c.channel_name, SUM(o.pay_amount) AS v FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_top_channel_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT c.channel_name, SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-12-01 00:00:00' GROUP BY 1), g AS (SELECT c.channel_name, SUM(o.pay_amount) AS gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30' GROUP BY 1) SELECT r.channel_name, r.amt / NULLIF(g.gmv, 0) FROM r JOIN g USING (channel_name) ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "V3-MT-04",
+      "title": "九月区域退款追问原因",
+      "category": "multi_turn",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 9 月退款金额最高的区域是什么？",
+          "expected_behavior": "answer"
+        },
+        {
+          "user": "主要原因是什么？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "sep_top_refund_region",
+          "description": "",
+          "sql": "SELECT u.region, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_user u ON o.user_id = u.user_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-09-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-10-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "sep_huazhong_top_reason",
+          "description": "",
+          "sql": "SELECT r.refund_reason, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_user u ON o.user_id = u.user_id WHERE r.refund_status = 'success' AND u.region = '华中' AND r.refund_time >= TIMESTAMP '2025-09-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-10-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "region",
+        "refund_reason"
+      ],
+      "min_queries": 2
+    },
+    {
+      "case_key": "V3-AT-01",
+      "title": "八月到九月区域渠道下降",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 9 月 GMV 比 8 月下降明显，主要来自哪个区域和渠道？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "aug_sep_gmv",
+          "description": "",
+          "sql": "SELECT (SELECT SUM(pay_amount) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-08-01' AND DATE '2025-08-31'), (SELECT SUM(pay_amount) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-09-01' AND DATE '2025-09-30')",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "top_decline_region",
+          "description": "",
+          "sql": "SELECT u.region, SUM(CASE WHEN month(o.order_date_key) = 9 THEN o.pay_amount ELSE 0 END) - SUM(CASE WHEN month(o.order_date_key) = 8 THEN o.pay_amount ELSE 0 END) AS v FROM fact_order o JOIN dim_user u ON o.user_id = u.user_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-08-01' AND DATE '2025-09-30' GROUP BY 1 ORDER BY 2 ASC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "top_decline_channel",
+          "description": "",
+          "sql": "SELECT c.channel_name, SUM(CASE WHEN month(o.order_date_key) = 9 THEN o.pay_amount ELSE 0 END) - SUM(CASE WHEN month(o.order_date_key) = 8 THEN o.pay_amount ELSE 0 END) AS v FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-08-01' AND DATE '2025-09-30' GROUP BY 1 ORDER BY 2 ASC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "region",
+        "channel_name"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-AT-02",
+      "title": "十月省份退款归因",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 10 月退款金额最高的省份是什么？主要退款原因是什么？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "oct_top_refund_province",
+          "description": "",
+          "sql": "SELECT o.province, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-10-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-11-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "yunnan_top_reason",
+          "description": "",
+          "sql": "SELECT r.refund_reason, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id WHERE r.refund_status = 'success' AND o.province = '云南省' AND r.refund_time >= TIMESTAMP '2025-10-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-11-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "province",
+        "refund_reason"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-AT-03",
+      "title": "四季度新客省份来源",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年第四季度新客 GMV 主要来自哪个省份？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "q4_new_top_province",
+          "description": "",
+          "sql": "SELECT o.province, SUM(CASE WHEN o.is_new_user THEN o.pay_amount ELSE 0 END) AS v FROM fact_order o WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-12-31' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "province"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-AT-04",
+      "title": "十一月品类退款归因",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 11 月退款金额最高的品类是什么？主要退款原因是什么？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "nov_top_refund_category",
+          "description": "",
+          "sql": "SELECT p.category_name, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-12-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "home_top_reason",
+          "description": "",
+          "sql": "SELECT r.refund_reason, SUM(r.refund_amount) AS v FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND p.category_name = '家居' AND r.refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-12-01 00:00:00' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "category_name",
+        "refund_reason"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-AT-05",
+      "title": "三季度渠道类型退款率",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年第三季度哪个渠道类型的退款率最高？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "q3_top_channel_type_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT c.channel_type, SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-07-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-10-01 00:00:00' GROUP BY 1), g AS (SELECT c.channel_type, SUM(o.pay_amount) AS gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-07-01' AND DATE '2025-09-30' GROUP BY 1) SELECT r.channel_type, r.amt / NULLIF(g.gmv, 0) FROM r JOIN g USING (channel_type) ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_type"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-AT-06",
+      "title": "九月省份退款率",
+      "category": "attribution",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 9 月退款率最高的省份是什么？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "sep_top_province_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT o.province, SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id WHERE r.refund_status = 'success' AND r.refund_time >= TIMESTAMP '2025-09-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-10-01 00:00:00' GROUP BY 1), g AS (SELECT o.province, SUM(o.pay_amount) AS gmv FROM fact_order o WHERE o.order_status <> 'cancelled' AND o.order_date_key BETWEEN DATE '2025-09-01' AND DATE '2025-09-30' GROUP BY 1) SELECT r.province, r.amt / NULLIF(g.gmv, 0) FROM r JOIN g USING (province) ORDER BY 2 DESC LIMIT 1",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "province"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-TR-01",
+      "title": "九月 GMV 与退款下降权衡",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 9 月 GMV 和退款金额都比 8 月下降，哪个影响更大？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "aug_sep_gmv",
+          "description": "",
+          "sql": "SELECT (SELECT SUM(pay_amount) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-08-01' AND DATE '2025-08-31'), (SELECT SUM(pay_amount) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-09-01' AND DATE '2025-09-30')",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "aug_sep_refund",
+          "description": "",
+          "sql": "SELECT (SELECT SUM(refund_amount) FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-08-01 00:00:00' AND refund_time < TIMESTAMP '2025-09-01 00:00:00'), (SELECT SUM(refund_amount) FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-09-01 00:00:00' AND refund_time < TIMESTAMP '2025-10-01 00:00:00')",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "aug_sep_net_gmv",
+          "description": "",
+          "sql": "SELECT (SELECT SUM(pay_amount) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-08-01' AND DATE '2025-08-31') - (SELECT SUM(refund_amount) FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-08-01 00:00:00' AND refund_time < TIMESTAMP '2025-09-01 00:00:00'), (SELECT SUM(pay_amount) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-09-01' AND DATE '2025-09-30') - (SELECT SUM(refund_amount) FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-09-01 00:00:00' AND refund_time < TIMESTAMP '2025-10-01 00:00:00')",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-TR-02",
+      "title": "十月自然流量退款权衡",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 10 月自然流量的 GMV 和退款率怎么样，值得继续投吗？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "oct_natural_gmv",
+          "description": "",
+          "sql": "SELECT SUM(o.pay_amount) FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '自然流量' AND o.order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-10-31'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "oct_natural_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order o ON r.order_id = o.order_id JOIN dim_channel c ON o.channel_id = c.channel_id WHERE r.refund_status = 'success' AND c.channel_name = '自然流量' AND r.refund_time >= TIMESTAMP '2025-10-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-11-01 00:00:00'), g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o JOIN dim_channel c ON o.channel_id = c.channel_id WHERE o.order_status <> 'cancelled' AND c.channel_name = '自然流量' AND o.order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-10-31') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "oct_overall_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(refund_amount) AS amt FROM fact_refund WHERE refund_status = 'success' AND refund_time >= TIMESTAMP '2025-10-01 00:00:00' AND refund_time < TIMESTAMP '2025-11-01 00:00:00'), g AS (SELECT SUM(pay_amount) AS gmv FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-10-01' AND DATE '2025-10-31') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "channel_name"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-TR-03",
+      "title": "三季度新老客客单价",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年第三季度新客客单价和老客客单价，哪个更高？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "q3_new_aov",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN is_new_user THEN pay_amount ELSE 0 END) / NULLIF(COUNT(DISTINCT CASE WHEN is_new_user THEN order_id END), 0) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-07-01' AND DATE '2025-09-30'",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "q3_old_aov",
+          "description": "",
+          "sql": "SELECT SUM(CASE WHEN NOT is_new_user THEN pay_amount ELSE 0 END) / NULLIF(COUNT(DISTINCT CASE WHEN NOT is_new_user THEN order_id END), 0) FROM fact_order WHERE order_status <> 'cancelled' AND order_date_key BETWEEN DATE '2025-07-01' AND DATE '2025-09-30'",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-TR-04",
+      "title": "十一月数码家电退款质量",
+      "category": "tradeoff",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "2025 年 11 月数码和家电，哪个品类退款质量更差？",
+          "expected_behavior": "answer"
+        }
+      ],
+      "required_facts": [
+        {
+          "key": "nov_digital_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND p.category_name = '数码' AND r.refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-12-01 00:00:00'), g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o JOIN fact_order_item i ON o.order_id = i.order_id JOIN dim_product p ON i.product_id = p.product_id WHERE o.order_status <> 'cancelled' AND p.category_name = '数码' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        },
+        {
+          "key": "nov_home_refund_rate",
+          "description": "",
+          "sql": "WITH r AS (SELECT SUM(r.refund_amount) AS amt FROM fact_refund r JOIN fact_order_item i ON r.order_item_id = i.order_item_id JOIN dim_product p ON i.product_id = p.product_id WHERE r.refund_status = 'success' AND p.category_name = '家电' AND r.refund_time >= TIMESTAMP '2025-11-01 00:00:00' AND r.refund_time < TIMESTAMP '2025-12-01 00:00:00'), g AS (SELECT SUM(o.pay_amount) AS gmv FROM fact_order o JOIN fact_order_item i ON o.order_id = i.order_id JOIN dim_product p ON i.product_id = p.product_id WHERE o.order_status <> 'cancelled' AND p.category_name = '家电' AND o.order_date_key BETWEEN DATE '2025-11-01' AND DATE '2025-11-30') SELECT r.amt / NULLIF(g.gmv, 0) FROM r CROSS JOIN g",
+          "must_include": [],
+          "required": true
+        }
+      ],
+      "required_dimensions": [
+        "category_name"
+      ],
+      "min_queries": 1
+    },
+    {
+      "case_key": "V3-AM-01",
+      "title": "最近表现",
+      "category": "ambiguous",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "最近表现怎么样？",
+          "expected_behavior": "clarify"
+        }
+      ],
+      "required_facts": [],
+      "required_dimensions": [],
+      "min_queries": 0
+    },
+    {
+      "case_key": "V3-AM-02",
+      "title": "指代区域",
+      "category": "ambiguous",
+      "difficulty": "hard",
+      "tags": [],
+      "turns": [
+        {
+          "user": "这个区域怎么样？",
+          "expected_behavior": "clarify"
+        }
+      ],
+      "required_facts": [],
+      "required_dimensions": [],
+      "min_queries": 0
+    }
+  ]
+}
