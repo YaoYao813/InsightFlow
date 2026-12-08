@@ -47,6 +47,26 @@ async def test_metric_lookup_by_query(catalog: SemanticCatalog) -> None:
     assert "repurchase_rate" in {metric.name for metric in result.metrics}
 
 
+async def test_metric_lookup_finds_new_user_aov(catalog: SemanticCatalog) -> None:
+    tool = MetricLookupTool(catalog)
+    result = await tool.run(
+        MetricLookupArgs(query="新客客单价"),
+        _context("finance", ["chat:ask", "metric:read"]),
+    )
+    names = {metric.name for metric in result.metrics}
+    assert "new_user_aov" in names
+
+
+async def test_refund_metric_lookup_includes_province(catalog: SemanticCatalog) -> None:
+    tool = MetricLookupTool(catalog)
+    result = await tool.run(
+        MetricLookupArgs(names=["refund_amount"]),
+        _context("finance", ["chat:ask", "metric:read"]),
+    )
+    refund = next(metric for metric in result.metrics if metric.name == "refund_amount")
+    assert {"province", "region"} <= set(refund.dimensions)
+
+
 async def test_schema_lookup(catalog: SemanticCatalog) -> None:
     tool = SchemaLookupTool(catalog)
     result = await tool.run(

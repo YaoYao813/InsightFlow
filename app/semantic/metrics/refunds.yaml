@@ -5,7 +5,7 @@ metrics:
     sql_expression: "SUM(fact_refund.refund_amount)"
     source_table: fact_refund
     default_time_column: refund_time
-    dimensions: [date, month, channel, category, brand, user_level, refund_reason]
+    dimensions: [date, month, channel, category, brand, user_level, province, region, refund_reason]
     owner: finance
     access_roles: [admin, finance, analyst]
     status: approved
@@ -17,7 +17,7 @@ metrics:
     sql_expression: "COUNT(DISTINCT fact_refund.order_id)"
     source_table: fact_refund
     default_time_column: refund_time
-    dimensions: [date, month, channel, category, user_level, refund_reason]
+    dimensions: [date, month, channel, category, user_level, province, region, refund_reason]
     owner: finance
     access_roles: [admin, finance, analyst]
     status: approved
@@ -29,7 +29,7 @@ metrics:
     sql_expression: "SUM(fact_refund.refund_amount) / NULLIF(SUM(fact_order.pay_amount), 0)"
     source_table: fact_refund
     default_time_column: refund_time
-    dimensions: [date, month, channel, category, user_level, refund_reason]
+    dimensions: [date, month, channel, category, user_level, province, region, refund_reason]
     owner: finance
     access_roles: [admin, finance, analyst]
     status: approved

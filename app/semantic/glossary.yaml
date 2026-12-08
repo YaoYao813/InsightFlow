@@ -13,6 +13,20 @@ terms:
     owner: finance
     status: approved
 
+  - term: 新客客单价
+    synonyms: [新客 AOV, 新客平均订单金额]
+    definition: 新客客单价 = 新客 GMV / 新客订单数，按下单日期统计，排除取消订单
+    examples: 新客 GMV 20 万、新客订单 5000 单，则新客客单价 40 元
+    owner: finance
+    status: approved
+
+  - term: 老客客单价
+    synonyms: [老客 AOV, 老客平均订单金额]
+    definition: 老客客单价 = 老客 GMV / 老客订单数，按下单日期统计，排除取消订单
+    examples: 老客 GMV 80 万、老客订单 1 万单，则老客客单价 80 元
+    owner: finance
+    status: approved
+
   - term: 退款率
     synonyms: [退货率, 退款占比]
     definition: 退款率 = 成功退款金额 / 同期 GMV；默认按退款时间归属，GMV 按订单时间归属
@@ -31,6 +45,20 @@ terms:
     synonyms: [新用户, 首单用户]
     definition: 在统计窗口内完成首次支付的用户；以订单 is_new_user 标记为准
     examples: 新客 GMV 只统计新客订单实付金额
+    owner: operations
+    status: approved
+
+  - term: 省份
+    synonyms: [省, 收货省份]
+    definition: 订单收货省份，来自 fact_order.province；按省份分析时使用语义维度 province
+    examples: 2025 年退款金额最高的省份
+    owner: operations
+    status: approved
+
+  - term: 区域
+    synonyms: [大区, 用户区域]
+    definition: 用户所属区域，来自 dim_user.region；按区域分析时使用语义维度 region
+    examples: 华东区域 GMV
     owner: operations
     status: approved
 

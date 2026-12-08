@@ -22,7 +22,15 @@ def test_repository_semantic_layer_is_valid() -> None:
     assert len(bundle.warehouse.tables) == 9
     assert len(bundle.glossary) >= 5
     assert len(bundle.joins) >= 5
-    assert {"gmv", "aov", "refund_rate", "repurchase_rate", "old_user_gmv"} <= set(bundle.metrics)
+    assert {
+        "gmv",
+        "aov",
+        "new_user_aov",
+        "old_user_aov",
+        "refund_rate",
+        "repurchase_rate",
+        "old_user_gmv",
+    } <= set(bundle.metrics)
 
 
 def test_metric_dimensions_resolve_to_columns() -> None:
@@ -32,6 +40,27 @@ def test_metric_dimensions_resolve_to_columns() -> None:
     assert resolved["category"] == "dim_product.category_name"
     assert resolved["date"] == "dim_date.date_key"
     assert "user_level" in bundle.metrics["refund_amount"].dimensions
+
+
+def test_refund_metrics_expose_province_and_region() -> None:
+    bundle = load_validated_bundle(SEMANTIC_DIR)
+    for name in ("refund_amount", "refund_order_count", "refund_rate"):
+        dimensions = set(bundle.metrics[name].dimensions)
+        assert {"province", "region"} <= dimensions
+        resolved = dict(bundle.metric_dimensions(name))
+        assert resolved["province"] == "fact_order.province"
+        assert resolved["region"] == "dim_user.region"
+
+
+def test_new_and_old_user_aov_metrics_are_defined() -> None:
+    bundle = load_validated_bundle(SEMANTIC_DIR)
+    for name, flag in (("new_user_aov", "is_new_user"), ("old_user_aov", "NOT")):
+        metric = bundle.metrics[name]
+        assert flag in metric.sql_expression
+        assert "province" in metric.dimensions
+        resolved = dict(bundle.metric_dimensions(name))
+        assert resolved["province"] == "fact_order.province"
+        assert resolved["region"] == "dim_user.region"
 
 
 def test_metric_contract_fields_are_present() -> None:
