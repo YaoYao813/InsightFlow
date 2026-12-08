@@ -8,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import verify_password
 from app.db.bootstrap_admin import bootstrap_admin
 from app.db.models import AppUser, Role, UserRole
+from app.db.security_check import collect_security_issues
+from app.semantic.loader import sync_bundle
+from app.semantic.models import SemanticBundle
 
 
 async def test_bootstrap_admin_without_demo_users(session: AsyncSession) -> None:
@@ -37,3 +40,26 @@ async def test_bootstrap_admin_without_demo_users(session: AsyncSession) -> None
         await session.execute(select(AppUser).where(AppUser.username == "alice"))
     ).scalar_one_or_none()
     assert demo is None
+
+
+async def test_sync_then_bootstrap_installs_mask_policies(
+    session: AsyncSession,
+    semantic_bundle: SemanticBundle,
+) -> None:
+    """Production order: semantic sync first, then bootstrap_admin.
+
+    The catalogue must exist before bootstrap_admin runs so the operations
+    column-mask policies are installed; otherwise security_check fails closed.
+    """
+    await sync_bundle(session, semantic_bundle)
+    await session.commit()
+    await bootstrap_admin(
+        session,
+        username="prodadmin",
+        password="strong-production-password",
+    )
+
+    allowed_tables = {
+        name.lower() for name, table in semantic_bundle.warehouse.tables.items() if table.allowed
+    }
+    assert await collect_security_issues(session, allowed_tables) == []

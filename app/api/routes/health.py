@@ -44,6 +44,22 @@ async def _check_database(settings: Settings) -> str:
         return f"error: {exc}"[:200]
 
 
+def _check_vector(settings: Settings) -> str:
+    """Report the vector index state without making readiness depend on it."""
+    if not settings.vector_enabled:
+        return "disabled"
+    try:
+        from app.rag.vector_store import build_vector_store
+
+        store = build_vector_store(settings)
+        if store is None:
+            return "disabled"
+        count = store.count()
+        return f"ok:{count}" if count > 0 else "empty"
+    except Exception as exc:  # noqa: BLE001 - readiness must report
+        return f"error: {exc}"[:200]
+
+
 async def _check_redis(url: str) -> str:
     if not url:
         return "disabled"
@@ -75,16 +91,17 @@ async def health(request: Request) -> HealthResponse:
 async def ready(request: Request, response: Response) -> ReadyResponse:
     """Dependency readiness. Critical: metadata DB + analytics snapshot."""
     settings: Settings = request.app.state.settings
-    database, olap_result = await asyncio.gather(
+    database, olap_result, vector = await asyncio.gather(
         _check_database(settings),
         asyncio.to_thread(check_connection, settings.duckdb_path),
+        asyncio.to_thread(_check_vector, settings),
     )
     olap_ok, olap_detail = olap_result
     checks = ReadyChecks(
         postgres=database,
         olap="ok" if olap_ok else f"error: {olap_detail}"[:200],
         redis=await _check_redis(settings.redis_url),
-        vector="not_configured",
+        vector=vector,
         llm="configured" if settings.llm_api_key else "not_configured",
     )
     ready_now = database == "ok" and olap_ok

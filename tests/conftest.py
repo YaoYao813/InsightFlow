@@ -109,10 +109,9 @@ async def seeded_session(
     session: AsyncSession,
     semantic_bundle: SemanticBundle,
 ) -> AsyncSession:
-    await seed(session, demo_password=DEMO_PASSWORD)
+    # Mirror production: the semantic catalogue exists before the seed installs
+    # the operations column-mask policies.
     await sync_bundle(session, semantic_bundle)
-    # Mirror production: the second seed installs column masks once the
-    # catalog exists.
     await seed(session, demo_password=DEMO_PASSWORD)
     await session.commit()
     return session

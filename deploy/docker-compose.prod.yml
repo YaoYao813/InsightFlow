@@ -112,8 +112,8 @@ services:
       - ../data:/app/data
     command: >
       sh -c "alembic upgrade head &&
-             python -m app.db.bootstrap_admin &&
              python -m app.semantic.loader --validate --sync &&
+             python -m app.db.bootstrap_admin &&
              python -m app.db.security_check &&
              python -m app.data.build_warehouse &&
              python -m app.rag.ingest"
