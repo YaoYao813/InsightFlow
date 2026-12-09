@@ -4,7 +4,7 @@
 
 > InsightFlow 只读分析。它不写 FlashMall OLTP、不建活动、不调库存、不进入秒杀主链路。
 
-文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Baseline](docs/BASELINE.md) · [Eval report](docs/EVAL_REPORT.md) · [Holdout/hard](docs/HOLDOUT_HARD.md) · [Business eval](docs/BUSINESS_EVAL.md) · [Business baseline](docs/BUSINESS_BASELINE.md) · [Multi-agent](docs/MULTI_AGENT.md) · [Business holdout](docs/BUSINESS_HOLDOUT.md) · [Unseen holdout v2](docs/BUSINESS_HOLDOUT_V2.md) · [Unseen holdout v3](docs/BUSINESS_HOLDOUT_V3.md) · [Production](docs/PRODUCTION.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md) · [Phase 4B](docs/PHASE4B.md) · [Phase 4C](docs/PHASE4C.md) · [Latency](docs/LATENCY.md) · [Phase 6](docs/PHASE6.md) · [Demo](docs/DEMO.md) · [Resume](docs/RESUME.md)
+文档地图：[PROJECT.md](PROJECT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE.md](DATABASE.md) · [API.md](API.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_PLAN.md](TEST_PLAN.md) · [CLAUDE.md](CLAUDE.md) · [Baseline](docs/BASELINE.md) · [Eval report](docs/EVAL_REPORT.md) · [Release eval](docs/RELEASE_EVAL.md) · [Holdout/hard](docs/HOLDOUT_HARD.md) · [Business eval](docs/BUSINESS_EVAL.md) · [Business baseline](docs/BUSINESS_BASELINE.md) · [Multi-agent](docs/MULTI_AGENT.md) · [Business holdout](docs/BUSINESS_HOLDOUT.md) · [Unseen holdout v2](docs/BUSINESS_HOLDOUT_V2.md) · [Unseen holdout v3](docs/BUSINESS_HOLDOUT_V3.md) · [Production](docs/PRODUCTION.md) · [Security model](docs/SECURITY.md) · [Phase 4A](docs/PHASE4.md) · [Phase 4B](docs/PHASE4B.md) · [Phase 4C](docs/PHASE4C.md) · [Latency](docs/LATENCY.md) · [Phase 6](docs/PHASE6.md) · [Demo](docs/DEMO.md) · [Resume](docs/RESUME.md)
 
 ## 当前阶段
 
@@ -94,8 +94,10 @@ python -m app.evals.taxonomy --report app/evals/reports/<report>.json --suite ho
 python -m app.evals.business --suite business
 ```
 
-当前结果：full 80/80、holdout 30/30、hard 20/20（修复后各三次）；business 10/24，详见
-[docs/HOLDOUT_HARD.md](docs/HOLDOUT_HARD.md)。
+当前结果（2026-12-08，VM + Chroma，commit `716da82`）：full 80/80、holdout 30/30、
+hard 20/20、business 24/24、business_holdout 26/26、business_holdout_v2 16/16、
+unseen v3 10/16 baseline（cross-turn 修复后本地重跑 11/16）。详见
+[docs/RELEASE_EVAL.md](docs/RELEASE_EVAL.md)。
 
 质量：
 

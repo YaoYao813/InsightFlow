@@ -90,6 +90,13 @@ Targeted recheck after the follow-up:
 The suite remains frozen; only this one case was rerun. The full 16-case suite
 was not re-run and the baseline table above remains the historical baseline.
 
+## Release rerun (2026-12-08)
+
+On commit `716da82` (VM, Chroma + FastEmbed, `AGENT_MODE=auto`) the full v2
+suite passed **16/16** with task success 1.0, behavior 1.0, fact coverage 1.0,
+no context loss, safety violations or guard rejections, and avg latency
+4850.38 ms. The baseline table above remains the historical pre-change baseline.
+
 The next unseen holdout is documented in
 [BUSINESS_HOLDOUT_V3.md](BUSINESS_HOLDOUT_V3.md).
 
