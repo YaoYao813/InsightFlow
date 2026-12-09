@@ -155,6 +155,11 @@ Changes:
   discovered top value into a reason-only follow-up, prefers amount/GMV/count
   measures over rates, and skips the follow-up when `refund_reason` is already
   in the result;
+- Before planning, the multi runner also carries a resolved dimension from the
+  immediately previous ranking answer into a reason follow-up (for example
+  `region=华中` → `华中各退款原因...`). It requires the prior user question to be
+  a ranking question, extracts its period, ignores stale history, and leaves
+  explicit "退款原因" questions to the planner;
 - planner retries once on malformed output.
 
 Targeted 8-case check:

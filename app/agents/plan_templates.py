@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from app.semantic.models import GlossaryTermSpec, MetricSpec
 
@@ -563,7 +563,7 @@ def _unique_periods(periods: list[Period]) -> list[Period]:
     return result
 
 
-def _history_periods(history: list[dict[str, str]]) -> list[Period]:
+def _history_periods(history: list[dict[str, Any]]) -> list[Period]:
     for message in reversed(history):
         if message.get("role") != "user":
             continue
@@ -571,6 +571,12 @@ def _history_periods(history: list[dict[str, str]]) -> list[Period]:
         if periods:
             return periods
     return []
+
+
+def latest_history_period(history: list[dict[str, Any]]) -> Period | None:
+    """Return the most recent user period, if one was mentioned."""
+    periods = _history_periods(history)
+    return periods[0] if periods else None
 
 
 def _with_prior_period(periods: list[Period], question: str) -> list[Period]:

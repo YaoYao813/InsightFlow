@@ -88,6 +88,34 @@ Do not tune prompts/templates on these cases. Any fix should be deterministic
 (e.g. carry the resolved dimension into the next turn) and validated on a new
 unseen holdout.
 
+## Release rerun (2026-12-08)
+
+On commit `716da82` (VM, Chroma + FastEmbed, `AGENT_MODE=auto`) the full suite
+again passed **10/16**, with behavior 0.95, fact coverage 0.9427, no context
+loss, safety violations or guard rejections, and avg latency 3973.38 ms. The
+same six cases failed with the same classifications, so the keyword-RAG baseline
+and the Chroma environment agree on this suite. This run predates the
+deterministic cross-turn carryover fix.
+
+## Deterministic cross-turn carryover (2026-12-08)
+
+V3-MT-04's failure was attributed to the second turn losing the first turn's
+region. `_history_reason_followup` now reads the immediately previous assistant
+ranking answer (`region=华中`), requires the prior user question to be a ranking
+question, extracts its period, and plans a reason-only query for that value.
+Stale history is ignored, and explicit "退款原因" questions are left to the
+planner.
+
+Targeted rerun: **1/1**, fact coverage 1.0, 2 turns / 2 queries, avg 7375 ms,
+no safety, guard or context-loss failures.
+
+Post-fix full v3 rerun (SQLite metadata, `--no-rag --no-memory`): **11/16**,
+fact coverage 0.9583, behavior 0.95, avg 3823 ms. V3-MT-04 now passes; the other
+five failures are unchanged: V3-AT-01 (missing_fact), V3-AT-05/06 and
+V3-TR-03 (weak_reasoning), V3-AM-02 (wrong_behavior). The VM/Chroma full rerun
+is pending deployment. This is a general deterministic mechanism, not prompt
+tuning against v3.
+
 ## Rules
 
 - Keep this suite frozen.

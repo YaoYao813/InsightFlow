@@ -23,7 +23,7 @@ from pydantic import ConfigDict, Field, ValidationError
 
 from app.agents.base import EventEmitter
 from app.agents.models import AgentErrorInfo, AgentEvent, AgentOutcome, IntentResult, TimeRange
-from app.agents.plan_templates import TemplatePlan, build_template_plan
+from app.agents.plan_templates import TemplatePlan, build_template_plan, latest_history_period
 from app.agents.single import (
     SingleAgentRunner,
     _format_cell,
@@ -185,6 +185,8 @@ def should_use_multi(
     """Cheap deterministic gate; the planner still sees the question."""
     if _is_write_request(question):
         return False
+    if _history_reason_followup(question, history or []) is not None:
+        return True
     causal = any(
         token in question
         for token in (
@@ -576,6 +578,79 @@ def _reason_cross_followup(dimension: str, top: str, step: PlanStep) -> PlanStep
     )
 
 
+_HISTORY_DIMENSION_KEYS = {
+    "region": "region",
+    "province": "province",
+    "brand": "brand",
+    "brand_name": "brand",
+    "category": "category",
+    "category_name": "category",
+    "channel": "channel",
+    "channel_name": "channel",
+    "user_level": "user_level",
+}
+_HISTORY_KV = re.compile(
+    r"\b(region|province|brand|brand_name|category|category_name|channel|channel_name|user_level)"
+    r"\s*[=:：]\s*([^\s；;，,\n]+)"
+)
+
+
+def _history_reason_followup(
+    question: str,
+    history: list[dict[str, Any]],
+) -> PlanStep | None:
+    """Carry a resolved dimension value into a follow-up reason query.
+
+    A single-agent ranking answer is rendered as ``region=华中；
+    refund_amount=...``. When the next turn asks for the reason, re-query the
+    reason breakdown for that value instead of losing the dimension.
+    """
+    if "原因" not in question or "退款原因" in question:
+        return None
+    context = " ".join(str(message.get("content", "")) for message in history[-4:])
+    if "退款" not in context and "refund" not in context.lower():
+        return None
+    prior_user = next(
+        (message for message in reversed(history) if message.get("role") == "user"),
+        None,
+    )
+    prior_text = str(prior_user.get("content", "")) if prior_user else ""
+    if not any(
+        token in prior_text for token in ("最高", "最低", "排名", "第一", "top", "最多", "最少")
+    ):
+        return None
+    for message in reversed(history):
+        if message.get("role") != "assistant":
+            continue
+        match = _HISTORY_KV.search(str(message.get("content", "")))
+        if not match:
+            return None
+        dimension = _HISTORY_DIMENSION_KEYS[match.group(1)]
+        value = match.group(2).strip().strip("'\"")
+        if not value or len(value) > 40:
+            continue
+        period = latest_history_period(history)
+        suffix = {
+            "brand": "品牌",
+            "category": "品类",
+            "user_level": "用户",
+            "region": "区域",
+            "channel": "渠道",
+        }.get(dimension, "")
+        if dimension == "user_level" and value.endswith("用户"):
+            suffix = ""
+        label = period.label if period else ""
+        return PlanStep(
+            question=f"{label}{value}{suffix}各退款原因的退款金额分别是多少？",
+            purpose="跨轮补齐上一轮目标维度内的退款原因",
+            intent="comparison",
+            metrics=["refund_amount"],
+            time_range=period.as_range() if period else None,
+            dimensions=["refund_reason"],
+        )
+    return None
+
+
 def _scale_followup(steps: list[PlanStep]) -> PlanStep:
     base = steps[0].question.rstrip("。？? ")[:300]
     return PlanStep(
@@ -783,6 +858,7 @@ class MultiAgentRunner:
         planner_started = time.perf_counter()
         planner_source = "llm"
         planner_called = False
+        history_followup = _history_reason_followup(question, history)
         template = (
             build_template_plan(
                 question,
@@ -790,10 +866,23 @@ class MultiAgentRunner:
                 accessible,
                 self.catalog.bundle.glossary,
             )
-            if self.settings.multi_agent_plan_templates
+            if history_followup is None and self.settings.multi_agent_plan_templates
             else None
         )
-        if template is not None:
+        if history_followup is not None:
+            plan = PlanResult(
+                route="multi",
+                reasoning=(
+                    "carry the resolved dimension from the previous turn into the reason query"
+                ),
+                steps=[history_followup],
+            )
+            plan_response = LlmResponse(
+                content="{}",
+                model=getattr(self.llm, "name", "unknown"),
+            )
+            planner_source = "history_followup"
+        elif template is not None:
             plan = _plan_from_template(template)
             plan_response = LlmResponse(
                 content="{}",

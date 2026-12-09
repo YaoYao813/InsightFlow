@@ -11,6 +11,7 @@ from app.agents.models import AgentEvent, AgentOutcome
 from app.agents.multi import (
     MultiAgentRunner,
     PlanStep,
+    _history_reason_followup,
     _needs_amount_delta,
     _needs_net_gmv,
     _needs_period_split,
@@ -708,6 +709,78 @@ def test_reason_cross_uses_history_for_followup_turn() -> None:
     assert result is not None
     assert result[0] == "province"
     assert result[1] == "广东省"
+
+
+def test_history_reason_followup_carries_region() -> None:
+    history = [
+        {"role": "user", "content": "2025 年 9 月退款金额最高的区域是什么？"},
+        {
+            "role": "assistant",
+            "content": "结果：region=华中；refund_amount=4,653.54 使用指标：退款金额。",
+        },
+    ]
+    step = _history_reason_followup("主要原因是什么？", history)
+    assert step is not None
+    assert step.question == "2025年9月华中区域各退款原因的退款金额分别是多少？"
+    assert step.time_range == {"start": "2025-09-01", "end": "2025-09-30"}
+    assert step.metrics == ["refund_amount"]
+    assert step.dimensions == ["refund_reason"]
+
+
+def test_history_reason_followup_carries_province_without_suffix() -> None:
+    history = [
+        {"role": "user", "content": "2025 年 10 月退款金额最高的省份是什么？"},
+        {
+            "role": "assistant",
+            "content": "结果：province=云南省；refund_amount=2,799.62",
+        },
+    ]
+    step = _history_reason_followup("主要原因是什么？", history)
+    assert step is not None
+    assert step.question == "2025年10月云南省各退款原因的退款金额分别是多少？"
+    assert step.time_range == {"start": "2025-10-01", "end": "2025-10-31"}
+
+
+def test_history_reason_followup_skips_explicit_reason_question() -> None:
+    history = [
+        {"role": "user", "content": "2025 年 9 月退款金额最高的区域是什么？"},
+        {"role": "assistant", "content": "结果：region=华中；refund_amount=4,653.54"},
+    ]
+    assert _history_reason_followup("华中各退款原因是什么？", history) is None
+
+
+def test_history_reason_followup_requires_prior_dimension() -> None:
+    history = [
+        {"role": "user", "content": "2025 年 9 月退款金额是多少？"},
+        {"role": "assistant", "content": "结果：refund_amount=10,015.87"},
+    ]
+    assert _history_reason_followup("主要原因是什么？", history) is None
+
+
+def test_history_reason_followup_uses_only_the_immediate_prior_answer() -> None:
+    history = [
+        {"role": "user", "content": "2025 年 9 月退款金额最高的区域是什么？"},
+        {"role": "assistant", "content": "结果：region=华中；refund_amount=4,653.54"},
+        {"role": "user", "content": "那整体退款金额呢？"},
+        {"role": "assistant", "content": "结果：refund_amount=10,015.87"},
+    ]
+    assert _history_reason_followup("主要原因是什么？", history) is None
+
+
+def test_history_reason_followup_requires_a_ranking_prior_question() -> None:
+    history = [
+        {"role": "user", "content": "2025 年 9 月各区域退款金额是多少？"},
+        {"role": "assistant", "content": "结果：region=华中；refund_amount=4,653.54"},
+    ]
+    assert _history_reason_followup("主要原因是什么？", history) is None
+
+
+def test_should_use_multi_accepts_history_reason_followup() -> None:
+    history = [
+        {"role": "user", "content": "2025 年 9 月退款金额最高的区域是什么？"},
+        {"role": "assistant", "content": "结果：region=华中；refund_amount=4,653.54"},
+    ]
+    assert should_use_multi("主要原因是什么？", history, {"refund_amount": "退款金额"})
 
 
 def test_reason_cross_prefers_amount_over_rate_for_top_region() -> None:

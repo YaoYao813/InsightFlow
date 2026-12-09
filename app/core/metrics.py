@@ -79,6 +79,7 @@ def record_agent_outcome(outcome: AgentOutcome) -> None:
         ("plan_template", "template"),
         ("plan_llm", "llm"),
         ("plan_fallback", "fallback"),
+        ("plan_history_followup", "history"),
     ):
         if key in outcome.stage_timings:
             AGENT_PLAN_SOURCE.labels(source=source).inc()
